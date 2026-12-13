@@ -201,12 +201,19 @@ class SchoolAPIV2Tests(TestCase):
         self.assertIsNone(ExtraStudent.objects.get(external_key='unmapped:99').matched_student_id)
         self.assertEqual(log.counts['outside'], 1)
 
-    def test_test_completed_on_weekend_attaches_to_matching_topic_lesson(self):
+    def test_topic_matching_is_disabled_by_default_and_works_when_enabled(self):
         # Lesson l2 is on 2026-10-09 with topic 'Тема B'.
-        # Students complete test on Saturday 2026-10-10 with title containing 'Тема B'
+        # Students complete test on Saturday 2026-10-10 with title containing 'Тема B'.
         GradeStudentMapping.objects.create(connection=self.connection, external_id='42', student=self.empty_student)
         row = self.row(id='schooltest:session:15:student:42', student_id=42, date='2026-10-10',
                        title='Контрольний тест: Тема B', value='11', work_id=55)
+        self.assertFalse(self.connection.match_lesson_by_topic)
+        log = import_grade_records(self.connection, [row], self.teacher, self.year.start_date, self.year.end_date)
+        self.assertEqual(log.counts['errors'], 1)
+        self.assertFalse(Grade.objects.filter(student=self.empty_student).exists())
+
+        self.connection.match_lesson_by_topic = True
+        self.connection.save(update_fields=['match_lesson_by_topic'])
         log = import_grade_records(self.connection, [row], self.teacher, self.year.start_date, self.year.end_date)
         self.assertEqual(log.counts['errors'], 0)
         self.assertEqual(Grade.objects.filter(lesson=self.l2).count(), 1)

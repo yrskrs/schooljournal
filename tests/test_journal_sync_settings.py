@@ -92,4 +92,33 @@ class JournalSyncSettingsTests(TestCase):
         self.assertEqual(form.select_one('[name=connection_id]')['value'], str(self.connection.pk))
         self.assertFalse(quick.select('input[type=date]'))
         self.assertEqual(len({n['id'] for n in soup.select('[id]')}), len(soup.select('[id]')))
+        checkbox = panel.select_one(f'[name=connection-{self.connection.pk}-match_lesson_by_topic]')
+        self.assertIsNotNone(checkbox)
+        self.assertNotIn('checked', checkbox.attrs)
+
+    def test_topic_matching_checkbox_defaults_off_and_syncs_across_peers(self):
+        from apps.journals.models import GradeAPIConnection
+        self.connection.roster_cache = {'instance_id': '11111111-1111-4111-8111-111111111111'}
+        self.connection.save(update_fields=['roster_cache'])
+        backup = GradeAPIConnection.objects.create(
+            journal=self.journal, name='Резервна адреса', source='schooltest', contract_version=2,
+            source_class_id='7', source_subject_id='3', url='http://backup.invalid/api/v2/journal/grades/',
+            roster_cache=self.connection.roster_cache,
+        )
+        self.settings(default_lesson='')
+        self.connection.refresh_from_db()
+        backup.refresh_from_db()
+        self.assertFalse(self.connection.match_lesson_by_topic)
+        self.assertFalse(backup.match_lesson_by_topic)
+
+        self.settings(default_lesson='', match_lesson_by_topic='on')
+        self.connection.refresh_from_db()
+        backup.refresh_from_db()
+        self.assertTrue(self.connection.match_lesson_by_topic)
+        self.assertTrue(backup.match_lesson_by_topic)
+
+        row = self.row(id='schooltest:session:16:student:41', date='2026-10-10', title='Тест: Тема B')
+        log = self.pull(row)
+        self.assertEqual(log.counts['errors'], 0)
+        self.assertEqual(Grade.objects.get().lesson_id, self.l2.pk)
 

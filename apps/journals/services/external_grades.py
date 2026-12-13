@@ -186,18 +186,19 @@ def _resolve_target_lesson(target_journal, journal, connection, row, date, numbe
             batch_work_lessons[work_key] = lesson
         return lesson
 
-    # 7. Check if test title matches a lesson topic in target journal
-    raw_title = row.get('title') if isinstance(row, dict) else None
-    title = (str(raw_title) if raw_title is not None else '').strip()
-    if title and len(title) >= 3:
-        for l in target_journal.lessons.exclude(lesson_type__in=SUMMARY_TYPES).order_by('-date'):
-            l_top = (l.topic or '').strip()
-            if l_top and len(l_top) >= 3 and (l_top.lower() in title.lower() or title.lower() in l_top.lower()):
-                if session_id:
-                    batch_session_lessons[session_key] = l
-                elif work_id:
-                    batch_work_lessons[work_key] = l
-                return l
+    # 7. Check if test title matches a lesson topic in target journal (opt-in only)
+    if connection.match_lesson_by_topic:
+        raw_title = row.get('title') if isinstance(row, dict) else None
+        title = (str(raw_title) if raw_title is not None else '').strip()
+        if title and len(title) >= 3:
+            for l in target_journal.lessons.exclude(lesson_type__in=SUMMARY_TYPES).order_by('-date'):
+                l_top = (l.topic or '').strip()
+                if l_top and len(l_top) >= 3 and (l_top.lower() in title.lower() or title.lower() in l_top.lower()):
+                    if session_id:
+                        batch_session_lessons[session_key] = l
+                    elif work_id:
+                        batch_work_lessons[work_key] = l
+                    return l
 
     raise ValueError('Не знайдено однозначний урок на дату. Створіть урок або надайте lesson_number.')
 

@@ -431,7 +431,11 @@ def journal_sync_settings(request, journal_id, connection_id):
         binding = get_object_or_404(journal.grade_apis.select_for_update(), pk=connection_id)
         form = JournalSyncSettingsForm(request.POST, instance=binding, prefix=f'connection-{binding.pk}')
         if form.is_valid():
-            form.save()
+            saved = form.save()
+            from apps.journals.services.grade_placement import peer_connections
+            peer_ids = [peer.pk for peer in peer_connections(saved) if peer.pk != saved.pk]
+            if peer_ids:
+                journal.grade_apis.filter(pk__in=peer_ids).update(match_lesson_by_topic=saved.match_lesson_by_topic)
             messages.success(request, 'Налаштування синхронізації збережено. Наявні оцінки та їхні уроки не змінено.')
         else: messages.error(request, 'Перевірте урок цього журналу та період від 1 до 366 днів. Попередні налаштування збережено.')
     return redirect(reverse('portal:journal_detail', args=[journal.pk]) + '#journal-sync')

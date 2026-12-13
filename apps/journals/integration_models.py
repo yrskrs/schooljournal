@@ -43,6 +43,8 @@ class GradeAPIConnection(models.Model):
     default_period_days = models.PositiveSmallIntegerField(default=30)
     default_lesson = models.ForeignKey('journals.Lesson', null=True, blank=True, on_delete=models.SET_NULL,
         related_name='+')
+    match_lesson_by_topic = models.BooleanField(default=False,
+        verbose_name='Шукати урок за назвою роботи, якщо на дату немає точного уроку')
     student_identifier = models.CharField(max_length=15, default='id', choices=[
         ('id', 'Локальний ID учня'), ('nz_student_id', 'ID учня nz.ua'), ('internal_id', 'Внутрішній ID учня')],
         verbose_name='Ідентифікатор учня на сервері робіт')

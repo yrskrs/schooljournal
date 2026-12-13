@@ -146,9 +146,16 @@ class JournalSyncSettingsForm(StyledForm, forms.ModelForm):
     class Meta:
         from apps.journals.models import GradeAPIConnection
         model = GradeAPIConnection
-        fields = ['enabled', 'default_lesson', 'default_period_days']
-        labels = {'enabled': 'Джерело увімкнене для цього журналу', 'default_lesson': 'Урок за замовчуванням'}
-        help_texts = {'default_lesson': 'Лише для нових робіт без окремого вибору уроку. Вже отримані оцінки не переміщуються.'}
+        fields = ['enabled', 'default_lesson', 'match_lesson_by_topic', 'default_period_days']
+        labels = {
+            'enabled': 'Джерело увімкнене для цього журналу',
+            'default_lesson': 'Урок за замовчуванням',
+            'match_lesson_by_topic': 'Шукати урок за назвою роботи, якщо на дату немає точного уроку',
+        }
+        help_texts = {
+            'default_lesson': 'Лише для нових робіт без окремого вибору уроку. Вже отримані оцінки не переміщуються.',
+            'match_lesson_by_topic': 'За замовчуванням вимкнено: без уроку на дату роботи журнал не вгадуватиме інший день за темою.',
+        }
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
