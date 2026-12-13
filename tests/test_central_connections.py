@@ -153,6 +153,8 @@ class LegacyConnectionMigrationTests(TransactionTestCase):
         from django.db.migrations.executor import MigrationExecutor
         executor = MigrationExecutor(connection)
         old_target = [('journals', '0019_gradelessonassignment')]
+        # Follow every leaf so the test still covers the newest schema after
+        # additive migrations such as 0023.
         new_target = executor.loader.graph.leaf_nodes()
         executor.migrate(old_target)
         fixtures.JournalWorkflowsTests.setUp(self)

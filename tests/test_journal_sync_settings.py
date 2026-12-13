@@ -21,6 +21,17 @@ class JournalSyncSettingsTests(TestCase):
             {prefix+k: v for k,v in {'enabled': 'on', 'default_lesson': self.l2.pk,
                 'default_period_days': 14, **changes}.items()})
 
+    def set_instance(self, connection, instance_id='11111111-1111-4111-8111-111111111111'):
+        connection.roster_cache = {'instance_id': instance_id}
+        connection.save(update_fields=['roster_cache'])
+
+    def peer(self, instance_id='11111111-1111-4111-8111-111111111111', name='Резервна адреса', journal=None):
+        from apps.journals.models import GradeAPIConnection
+        return GradeAPIConnection.objects.create(
+            journal=journal or self.journal, name=name, source='schooltest', contract_version=2,
+            source_class_id='7', source_subject_id='3', url='http://backup.invalid/api/v2/journal/grades/',
+            roster_cache={'instance_id': instance_id})
+
     def test_defaults_are_saved_without_reading_sources_or_changing_existing_grade(self):
         self.pull(self.row())
         with patch('requests.Session', side_effect=AssertionError('Settings never contact sources')):
@@ -97,14 +108,8 @@ class JournalSyncSettingsTests(TestCase):
         self.assertNotIn('checked', checkbox.attrs)
 
     def test_topic_matching_checkbox_defaults_off_and_syncs_across_peers(self):
-        from apps.journals.models import GradeAPIConnection
-        self.connection.roster_cache = {'instance_id': '11111111-1111-4111-8111-111111111111'}
-        self.connection.save(update_fields=['roster_cache'])
-        backup = GradeAPIConnection.objects.create(
-            journal=self.journal, name='Резервна адреса', source='schooltest', contract_version=2,
-            source_class_id='7', source_subject_id='3', url='http://backup.invalid/api/v2/journal/grades/',
-            roster_cache=self.connection.roster_cache,
-        )
+        self.set_instance(self.connection)
+        backup = self.peer()
         self.settings(default_lesson='')
         self.connection.refresh_from_db()
         backup.refresh_from_db()
@@ -120,5 +125,57 @@ class JournalSyncSettingsTests(TestCase):
         row = self.row(id='schooltest:session:16:student:41', date='2026-10-10', title='Тест: Тема B')
         log = self.pull(row)
         self.assertEqual(log.counts['errors'], 0)
+        self.assertEqual(Grade.objects.get().lesson_id, self.l2.pk)
+
+    def test_enabled_topic_matching_checkbox_renders_checked(self):
+        self.settings(default_lesson='', match_lesson_by_topic='on')
+        response = self.client.get(reverse('portal:journal_detail', args=[self.journal.pk]))
+        soup = BeautifulSoup(response.content, 'html.parser')
+        checkbox = soup.select_one(f'[name=connection-{self.connection.pk}-match_lesson_by_topic]')
+        self.assertIsNotNone(checkbox)
+        self.assertIn('checked', checkbox.attrs)
+
+    def test_unchecking_topic_matching_syncs_off_to_group_peers(self):
+        from apps.journals.models import GradeAPIConnection
+        self.set_instance(self.connection)
+        backup = self.peer()
+        GradeAPIConnection.objects.filter(pk__in=[self.connection.pk, backup.pk]).update(
+            match_lesson_by_topic=True)
+        self.settings(default_lesson='')
+        self.connection.refresh_from_db()
+        backup.refresh_from_db()
+        self.assertFalse(self.connection.match_lesson_by_topic)
+        self.assertFalse(backup.match_lesson_by_topic)
+
+    def test_topic_matching_setting_does_not_leak_to_another_journal_or_server(self):
+        from apps.curriculum.models import Subject
+        from apps.journals.models import Journal
+        self.set_instance(self.connection)
+        other_subject = Subject.objects.create(school=self.school, name='Інший предмет')
+        other_journal = Journal.objects.create(school=self.school, academic_year=self.year,
+            teacher=self.teacher, student_class=self.group, subject=other_subject)
+        other_journal_peer = self.peer(name='Інший журнал', journal=other_journal)
+        other_server = self.peer(instance_id='33333333-3333-4333-8333-333333333333', name='Інший сервер')
+        self.settings(default_lesson='', match_lesson_by_topic='on')
+        self.connection.refresh_from_db()
+        other_journal_peer.refresh_from_db()
+        other_server.refresh_from_db()
+        self.assertTrue(self.connection.match_lesson_by_topic)
+        self.assertFalse(other_journal_peer.match_lesson_by_topic)
+        self.assertFalse(other_server.match_lesson_by_topic)
+
+    def test_previously_topic_matched_grade_survives_disabling(self):
+        row = self.row(id='schooltest:session:17:student:41', date='2026-10-10',
+                       title='Тест: Тема B', work_id=17)
+        self.connection.match_lesson_by_topic = True
+        self.connection.save(update_fields=['match_lesson_by_topic'])
+        self.assertEqual(self.pull(row).counts['errors'], 0)
+        self.assertEqual(Grade.objects.get().lesson_id, self.l2.pk)
+        self.settings(default_lesson='')
+        self.connection.refresh_from_db()
+        self.assertFalse(self.connection.match_lesson_by_topic)
+        log = self.pull(row)
+        self.assertEqual(log.counts['errors'], 0)
+        self.assertEqual(log.counts['unchanged'], 1)
         self.assertEqual(Grade.objects.get().lesson_id, self.l2.pk)
 

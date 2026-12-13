@@ -2,7 +2,7 @@ import datetime as dt
 from unittest.mock import patch
 from django.test import TestCase, override_settings
 from django.urls import reverse
-from apps.journals.models import GradeAPIConnection, GradeStudentMapping, Grade, ExternalGrade, ExtraStudent
+from apps.journals.models import GradeAPIConnection, GradeStudentMapping, Grade, ExternalGrade, ExtraStudent, Lesson
 from apps.journals.services.external_grades import import_grade_records, ExternalAPIError
 from school_sync.django_backend import operate, cycle
 from tests import test_journal_workflows as workflows
@@ -210,6 +210,7 @@ class SchoolAPIV2Tests(TestCase):
         self.assertFalse(self.connection.match_lesson_by_topic)
         log = import_grade_records(self.connection, [row], self.teacher, self.year.start_date, self.year.end_date)
         self.assertEqual(log.counts['errors'], 1)
+        self.assertIn('Шукати урок за назвою роботи', log.errors[0]['message'])
         self.assertFalse(Grade.objects.filter(student=self.empty_student).exists())
 
         self.connection.match_lesson_by_topic = True
@@ -218,6 +219,68 @@ class SchoolAPIV2Tests(TestCase):
         self.assertEqual(log.counts['errors'], 0)
         self.assertEqual(Grade.objects.filter(lesson=self.l2).count(), 1)
         self.assertEqual(Grade.objects.get(student=self.empty_student).value, '11')
+
+    def test_topic_matching_prefers_nearest_lesson_within_two_weeks(self):
+        near = Lesson.objects.create(journal=self.journal, date=dt.date(2026, 10, 9),
+                                     lesson_number=2, topic='Контрольна')
+        Lesson.objects.create(journal=self.journal, date=dt.date(2027, 2, 15),
+                              lesson_number=2, topic='Контрольна')
+        row = self.row(id='schooltest:session:80:student:41', date='2026-10-10',
+                       title='Контрольна робота', work_id=80)
+        self.connection.match_lesson_by_topic = True
+        self.connection.save(update_fields=['match_lesson_by_topic'])
+        log = self.pull(row)
+        self.assertEqual(log.counts['errors'], 0)
+        self.assertEqual(Grade.objects.get().lesson_id, near.pk)
+
+    def test_topic_matching_rejects_equally_close_lessons(self):
+        Lesson.objects.create(journal=self.journal, date=dt.date(2026, 10, 9),
+                              lesson_number=2, topic='Контрольна')
+        Lesson.objects.create(journal=self.journal, date=dt.date(2026, 10, 11),
+                              lesson_number=2, topic='Контрольна')
+        row = self.row(id='schooltest:session:81:student:41', date='2026-10-10',
+                       title='Контрольна робота', work_id=81)
+        self.connection.match_lesson_by_topic = True
+        self.connection.save(update_fields=['match_lesson_by_topic'])
+        log = self.pull(row)
+        self.assertEqual(log.counts['errors'], 1)
+        self.assertIn('Кілька уроків', log.errors[0]['message'])
+        self.assertFalse(Grade.objects.filter(student=self.student).exists())
+
+    def test_topic_matching_ignores_lesson_beyond_two_weeks(self):
+        Lesson.objects.create(journal=self.journal, date=dt.date(2026, 10, 25),
+                              lesson_number=2, topic='Пізня контрольна')
+        row = self.row(id='schooltest:session:82:student:41', date='2026-10-10',
+                       title='Пізня контрольна робота', work_id=82)
+        self.connection.match_lesson_by_topic = True
+        self.connection.save(update_fields=['match_lesson_by_topic'])
+        log = self.pull(row)
+        self.assertEqual(log.counts['errors'], 1)
+        self.assertIn('14 днів', log.errors[0]['message'])
+        self.assertFalse(Grade.objects.filter(student=self.student).exists())
+
+    def test_topic_matching_allows_lesson_on_fourteenth_day(self):
+        boundary = Lesson.objects.create(journal=self.journal, date=dt.date(2026, 10, 24),
+                                         lesson_number=2, topic='Межова')
+        row = self.row(id='schooltest:session:83:student:41', date='2026-10-10',
+                       title='Межова робота', work_id=83)
+        self.connection.match_lesson_by_topic = True
+        self.connection.save(update_fields=['match_lesson_by_topic'])
+        log = self.pull(row)
+        self.assertEqual(log.counts['errors'], 0)
+        self.assertEqual(Grade.objects.get().lesson_id, boundary.pk)
+
+    def test_topic_matching_allows_near_lesson_outside_selected_pull_period(self):
+        lesson = Lesson.objects.create(journal=self.journal, date=dt.date(2026, 10, 13),
+                                       lesson_number=2, topic='Наступна контрольна')
+        row = self.row(id='schooltest:session:84:student:41', date='2026-10-10',
+                       title='Наступна контрольна робота', work_id=84)
+        self.connection.match_lesson_by_topic = True
+        self.connection.save(update_fields=['match_lesson_by_topic'])
+        log = import_grade_records(self.connection, [row], self.teacher,
+                                   self.year.start_date, dt.date(2026, 10, 10))
+        self.assertEqual(log.counts['errors'], 0)
+        self.assertEqual(Grade.objects.get().lesson_id, lesson.pk)
 
     def test_late_attempt_keeps_session_lesson_when_completion_date_has_another_lesson(self):
         GradeStudentMapping.objects.create(connection=self.connection, external_id='42', student=self.empty_student)

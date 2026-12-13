@@ -388,3 +388,10 @@ class GradePlacementTests(TestCase):
         self.assertNotContains(response, row['title'])
         response = self.apply(self.l1)
         self.assertNotContains(response, row['title'])
+
+    def test_connection_version_tracks_topic_matching_setting(self):
+        from apps.journals.services.grade_placement import connection_version
+        before = connection_version(self.connection)
+        self.connection.match_lesson_by_topic = True
+        self.connection.save(update_fields=['match_lesson_by_topic'])
+        self.assertNotEqual(connection_version(self.connection), before)

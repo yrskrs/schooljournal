@@ -105,6 +105,44 @@ def _extract_session_id(row):
     return None
 
 
+TOPIC_MATCH_MAX_DISTANCE_DAYS = 14
+
+
+def _match_lesson_by_topic(target_journal, connection, row, date):
+    """Find one unambiguous lesson near the work date for the opt-in fallback.
+
+    Only lessons within TOPIC_MATCH_MAX_DISTANCE_DAYS of the work date are
+    eligible, and the closest match must be unique. Existing imported grades
+    never use this path.
+    """
+    if not connection.match_lesson_by_topic or not isinstance(row, dict):
+        return None
+    raw_title = row.get('title')
+    title = (str(raw_title) if raw_title is not None else '').strip()
+    if len(title) < 3:
+        return None
+    window = dt.timedelta(days=TOPIC_MATCH_MAX_DISTANCE_DAYS)
+    year = target_journal.academic_year
+    start = max(date - window, year.start_date)
+    end = min(date + window, year.end_date)
+    if start > end:
+        return None
+    candidates = []
+    for lesson in target_journal.lessons.exclude(
+            lesson_type__in=SUMMARY_TYPES).filter(date__range=(start, end)):
+        topic = (lesson.topic or '').strip()
+        if len(topic) >= 3 and (topic.lower() in title.lower() or title.lower() in topic.lower()):
+            candidates.append(lesson)
+    if not candidates:
+        return None
+    distances = {lesson.pk: abs((lesson.date - date).days) for lesson in candidates}
+    nearest = min(distances.values())
+    closest = [lesson for lesson in candidates if distances[lesson.pk] == nearest]
+    if len(closest) > 1:
+        raise ValueError('Кілька уроків однаково підходять за назвою роботи. Оберіть урок у «Обрати урок».')
+    return closest[0]
+
+
 def _resolve_target_lesson(target_journal, journal, connection, row, date, number, user,
                            session_id, work_id, batch_session_lessons, batch_work_lessons):
     lessons = target_journal.lessons.filter(date=date).exclude(lesson_type__in=SUMMARY_TYPES)
@@ -186,21 +224,24 @@ def _resolve_target_lesson(target_journal, journal, connection, row, date, numbe
             batch_work_lessons[work_key] = lesson
         return lesson
 
-    # 7. Check if test title matches a lesson topic in target journal (opt-in only)
-    if connection.match_lesson_by_topic:
-        raw_title = row.get('title') if isinstance(row, dict) else None
-        title = (str(raw_title) if raw_title is not None else '').strip()
-        if title and len(title) >= 3:
-            for l in target_journal.lessons.exclude(lesson_type__in=SUMMARY_TYPES).order_by('-date'):
-                l_top = (l.topic or '').strip()
-                if l_top and len(l_top) >= 3 and (l_top.lower() in title.lower() or title.lower() in l_top.lower()):
-                    if session_id:
-                        batch_session_lessons[session_key] = l
-                    elif work_id:
-                        batch_work_lessons[work_key] = l
-                    return l
+    # 7. Opt-in fallback: a topic match must stay within two weeks of the work
+    # date (and inside its academic year), be the closest lesson, and be unique.
+    matched = _match_lesson_by_topic(target_journal, connection, row, date)
+    if matched:
+        if session_id:
+            batch_session_lessons[session_key] = matched
+        elif work_id:
+            batch_work_lessons[work_key] = matched
+        return matched
 
-    raise ValueError('Не знайдено однозначний урок на дату. Створіть урок або надайте lesson_number.')
+    if connection.match_lesson_by_topic:
+        raise ValueError(
+            'Не знайдено однозначний урок на дату. '
+            f'Пошук за темою враховує лише уроки в межах ±{TOPIC_MATCH_MAX_DISTANCE_DAYS} днів. '
+            'Створіть урок або оберіть його в «Обрати урок».')
+    raise ValueError(
+        'Не знайдено однозначний урок на дату. Створіть урок, надайте lesson_number '
+        'або увімкніть «Шукати урок за назвою роботи» в налаштуваннях журналу.')
 
 
 @transaction.atomic

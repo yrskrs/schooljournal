@@ -26,7 +26,8 @@ def work_key(connection, row):
 def connection_version(connection):
     state = [connection.url, connection.api_key, connection.source, connection.contract_version,
              connection.source_class_id, connection.source_subject_id,
-             (connection.roster_cache or {}).get('instance_id')]
+             (connection.roster_cache or {}).get('instance_id'),
+             bool(connection.match_lesson_by_topic)]
     return hashlib.sha256(json.dumps(state, sort_keys=True).encode()).hexdigest()
 
 
