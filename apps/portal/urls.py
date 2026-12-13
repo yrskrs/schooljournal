@@ -104,6 +104,7 @@ urlpatterns = [
     path('journal/<int:journal_id>/assessment/', views_journal.assessment_calculate, name='assessment_calculate'),
     path('journal/<int:journal_id>/lesson/<int:lesson_id>/edit/', views_journal.lesson_edit, name='lesson_edit'),
     path('journal/<int:journal_id>/lesson/<int:lesson_id>/delete/', views_journal.lesson_delete, name='lesson_delete'),
+    path('journal/<int:journal_id>/settings/', views_journal.journal_settings, name='journal_settings'),
     path('journal/<int:journal_id>/delete/', views_journal.journal_delete, name='journal_delete'),
 
     # Інтеграція з nz.ua (Нові знання)

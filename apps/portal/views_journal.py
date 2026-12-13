@@ -12,7 +12,7 @@ from django.views.decorators.http import require_POST, require_http_methods
 from django.http import HttpResponse, JsonResponse
 from django.urls import reverse
 from django.utils import timezone
-from apps.portal.permissions import has_journal_access, can_manage_journal
+from apps.portal.permissions import has_journal_access, can_manage_journal, can_manage_journal_settings
 from apps.journals.services.journal_lifecycle import delete_local_journal, journal_content_counts
 from apps.accounts.personal import journal_nz_account
 from apps.curriculum.models import Student, StudentClass, ClassEnrollment, Semester, LessonTime
@@ -50,6 +50,38 @@ def _get_journal_or_403(user, journal_id, write=False):
 
 def _student_for_journal(journal, student_id):
     return get_object_or_404(journal_students(journal), pk=student_id)
+
+
+@login_required
+@require_POST
+def journal_settings(request, journal_id):
+    journal = _get_journal_or_403(request.user, journal_id, write=False)
+    if not can_manage_journal_settings(request.user, journal):
+        raise PermissionDenied('Налаштування журналу може змінювати лише власник або адміністратор.')
+    with transaction.atomic():
+        journal = Journal.objects.select_for_update().get(pk=journal.pk)
+        allows_override = request.POST.get('allows_override_teacher') == 'on'
+        is_archived = request.POST.get('is_archived') == 'on'
+        changed = {}
+        if journal.allows_override_teacher != allows_override:
+            changed['allows_override_teacher'] = {'old': journal.allows_override_teacher, 'new': allows_override}
+            journal.allows_override_teacher = allows_override
+        if journal.is_archived != is_archived:
+            changed['is_archived'] = {'old': journal.is_archived, 'new': is_archived}
+            journal.is_archived = is_archived
+        if changed:
+            journal.save(update_fields=['allows_override_teacher', 'is_archived', 'updated_at'])
+            AuditLog.objects.create(
+                school=journal.school,
+                user=request.user,
+                action=AuditLog.Action.UPDATE,
+                target_model='Journal',
+                target_id=str(journal.pk),
+                description='Оновлено параметри журналу.',
+                changes=changed,
+            )
+            messages.success(request, 'Налаштування журналу збережено.')
+    return redirect('portal:journal_detail', journal_id=journal.pk)
 
 
 @login_required
@@ -92,7 +124,14 @@ def journal_detail(request, journal_id):
         return redirect(reverse('portal:outside_students') + '?journal=' + str(parent.pk))
     can_edit = has_journal_access(request.user, journal, write=True)
     can_manage = can_manage_journal(request.user, journal)
+    can_manage_settings = can_manage_journal_settings(request.user, journal)
     show_withdrawn = request.GET.get('withdrawn') == '1'
+    selected_lesson_type = request.GET.get('lesson_type', 'all')
+    if selected_lesson_type != 'all' and selected_lesson_type not in LessonType.values:
+        selected_lesson_type = 'all'
+    avg_mode = request.GET.get('avg_mode', 'period')
+    if avg_mode not in ('period', 'thematic'):
+        avg_mode = 'period'
 
     # 1. Семестри навчального року
     semesters = list(journal.academic_year.semesters.all().order_by('number'))
@@ -138,6 +177,16 @@ def journal_detail(request, journal_id):
                 lessons_qs = lessons_qs.filter(date__month=m_int)
         except ValueError:
             selected_month = 'all'
+
+    available_type_codes = list(lessons_qs.order_by().values_list('lesson_type', flat=True).distinct())
+    type_label_map = dict(LessonType.choices)
+    available_lesson_types = [
+        (code, type_label_map.get(code, code))
+        for code, _ in LessonType.choices
+        if code in available_type_codes
+    ]
+    if selected_lesson_type != 'all':
+        lessons_qs = lessons_qs.filter(lesson_type=selected_lesson_type)
 
     lessons = list(lessons_qs)
 
@@ -216,12 +265,39 @@ def journal_detail(request, journal_id):
                 summary_grades[(student_id, key)] = sg
 
     # Розрахунок довідкового середнього балу для кожного учня
+    avg_lessons = lessons
+    if avg_mode == 'thematic':
+        today = timezone.localdate()
+        scope_qs = Lesson.objects.filter(journal=journal, date__lte=today)
+        if selected_semester:
+            scope_qs = scope_qs.filter(date__range=(selected_semester.start_date, selected_semester.end_date))
+        last_thematic = scope_qs.filter(
+            lesson_type__in=[LessonType.THEMATIC, LessonType.MODULAR, LessonType.THEMATIC_NUSH],
+            grades__value__regex=r'\S',
+        ).order_by('-date', '-lesson_number', '-pk').first()
+        if last_thematic:
+            avg_lessons = list(scope_qs.filter(
+                Q(date__gt=last_thematic.date) |
+                Q(date=last_thematic.date, lesson_number__gt=last_thematic.lesson_number) |
+                Q(date=last_thematic.date, lesson_number=last_thematic.lesson_number, pk__gt=last_thematic.pk)
+            ).order_by('date', 'lesson_number'))
+        else:
+            avg_lessons = list(scope_qs.order_by('date', 'lesson_number'))
+        thematic_grades = {
+            (g.lesson_id, g.student_id): g
+            for g in Grade.objects.filter(lesson__in=avg_lessons).select_related('import_record__connection')
+        }
+    else:
+        thematic_grades = grades
+
     student_averages = {}
     for s in students:
         s_grades = [
-            grades[(l.id, s.id)].numeric_value
-            for l in lessons
-            if l.lesson_type not in SUMMARY_TYPES and (l.id, s.id) in grades and grades[(l.id, s.id)].is_approved and grades[(l.id, s.id)].numeric_value is not None
+            thematic_grades[(l.id, s.id)].numeric_value
+            for l in avg_lessons
+            if l.lesson_type not in SUMMARY_TYPES and (l.id, s.id) in thematic_grades
+            and thematic_grades[(l.id, s.id)].is_approved
+            and thematic_grades[(l.id, s.id)].numeric_value is not None
         ]
         if s_grades:
             student_averages[s.id] = round(sum(s_grades) / len(s_grades), 1)
@@ -387,7 +463,11 @@ def journal_detail(request, journal_id):
         'all_work_connections': all_work_connections,
         'can_edit': can_edit,
         'can_manage': can_manage,
+        'can_manage_settings': can_manage_settings,
         'show_withdrawn': show_withdrawn,
+        'selected_lesson_type': selected_lesson_type,
+        'available_lesson_types': available_lesson_types,
+        'avg_mode': avg_mode,
         'semesters': semesters,
         'selected_semester': selected_semester,
         'selected_month': selected_month,

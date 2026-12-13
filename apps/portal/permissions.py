@@ -99,6 +99,24 @@ def can_manage_journal(user, journal):
     )
 
 
+def can_manage_journal_settings(user, journal):
+    """The owner may change settings even while archived, so they can reopen it.
+
+    Unlike can_manage_journal(), this deliberately does not depend on write
+    access: an archived journal is read-only, but its owner still needs the
+    settings form to clear the archive flag.
+    """
+    if not user.is_authenticated:
+        return False
+    if user.is_superadmin_user:
+        return True
+    if journal.nz_owner_id:
+        return journal.nz_owner.user_id == user.pk or journal.local_profile_id == user.pk
+    if not user.school or journal.school_id != user.school_id:
+        return False
+    return journal.teacher_id == user.pk or journal.local_profile_id == user.pk
+
+
 def models_teacher_filter(user):
     from django.db.models import Q
     return Q(teacher=user) | Q(allows_override_teacher=True)

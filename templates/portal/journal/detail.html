@@ -169,6 +169,7 @@
         <summary class="btn btn-secondary btn-sm">Дії журналу <span aria-hidden="true">▾</span></summary>
         <div class="journal-actions-menu" aria-label="Дії журналу {{ journal.student_class.name }}">
           {% if can_edit %}<a href="#calendarSection" onclick="this.closest('details').open = false">Редагувати журнал</a>{% endif %}
+          {% if can_manage_settings %}<a href="#journalSettingsModal" onclick="this.closest('details').open = false; openModal('journalSettingsModal'); return false;">Налаштування журналу</a>{% endif %}
           <a href="{% url 'portal:export_journal_xlsx' journal_id=journal.id %}{% if selected_semester %}?semester_id={{ selected_semester.id }}{% endif %}">Експорт в Excel</a>
           <a href="{% url 'portal:export_journal_pdf' journal_id=journal.id %}{% if selected_semester %}?semester_id={{ selected_semester.id }}{% endif %}">Версія журналу для друку</a>
           {% if can_manage %}<a href="{% url 'portal:journal_delete' journal.id %}" style="color:var(--danger)">Видалити локальний журнал</a>{% endif %}
@@ -180,7 +181,7 @@
           <a href="{% url 'portal:assessment_calculate' journal_id=journal.id %}?grade_type=THEMATIC_NUSH&semester_id={{ selected_semester_param }}" data-assessment-link>Розрахувати тематичну НУШ</a>
           <a href="{% url 'portal:assessment_calculate' journal_id=journal.id %}?grade_type={{ assessment_semester_type }}_NUSH&semester_id={{ selected_semester_param }}" data-assessment-link>Розрахувати семестрову НУШ</a>
           {% endif %}
-          <a href="?semester_id={{ selected_semester_param }}&month={{ selected_month|default:'all' }}&withdrawn={% if show_withdrawn %}0{% else %}1{% endif %}">{% if show_withdrawn %}Журнал без тих, хто вибув{% else %}Журнал з тими хто вибув{% endif %}</a>
+          <a href="?semester_id={{ selected_semester_param }}&month={{ selected_month|default:'all' }}&lesson_type={{ selected_lesson_type|default:'all' }}&avg_mode={{ avg_mode|default:'period' }}&withdrawn={% if show_withdrawn %}0{% else %}1{% endif %}">{% if show_withdrawn %}Журнал без тих, хто вибув{% else %}Журнал з тими хто вибув{% endif %}</a>
         </div>
       </details>
 
@@ -223,9 +224,9 @@
     <div style="display: flex; align-items: center; gap: 0.5rem;">
       <span style="font-size: 0.8rem; font-weight: 600; color: var(--text-muted);">Семестр:</span>
       <div class="tabs-nav">
-        <a href="?semester_id=all{% if show_withdrawn %}&withdrawn=1{% endif %}" class="tab-btn {% if not selected_semester %}active{% endif %}">Весь рік</a>
+        <a href="?semester_id=all{% if selected_lesson_type != 'all' %}&lesson_type={{ selected_lesson_type }}{% endif %}{% if avg_mode != 'period' %}&avg_mode={{ avg_mode }}{% endif %}{% if show_withdrawn %}&withdrawn=1{% endif %}" class="tab-btn {% if not selected_semester %}active{% endif %}">Весь рік</a>
         {% for sem in semesters %}
-          <a href="?semester_id={{ sem.id }}{% if show_withdrawn %}&withdrawn=1{% endif %}" class="tab-btn {% if selected_semester.id == sem.id %}active{% endif %}">
+          <a href="?semester_id={{ sem.id }}{% if selected_lesson_type != 'all' %}&lesson_type={{ selected_lesson_type }}{% endif %}{% if avg_mode != 'period' %}&avg_mode={{ avg_mode }}{% endif %}{% if show_withdrawn %}&withdrawn=1{% endif %}" class="tab-btn {% if selected_semester.id == sem.id %}active{% endif %}">
             {{ sem.name }}
           </a>
         {% endfor %}
@@ -237,16 +238,32 @@
       <div style="display: flex; align-items: center; gap: 0.5rem;">
         <span style="font-size: 0.8rem; font-weight: 600; color: var(--text-muted);">Місяць:</span>
         <div class="tabs-nav">
-          <a href="?semester_id={{ selected_semester_param }}&month=all{% if show_withdrawn %}&withdrawn=1{% endif %}" class="tab-btn {% if not selected_month or selected_month == 'all' %}active{% endif %}">
+          <a href="?semester_id={{ selected_semester_param }}&month=all{% if selected_lesson_type != 'all' %}&lesson_type={{ selected_lesson_type }}{% endif %}{% if avg_mode != 'period' %}&avg_mode={{ avg_mode }}{% endif %}{% if show_withdrawn %}&withdrawn=1{% endif %}" class="tab-btn {% if not selected_month or selected_month == 'all' %}active{% endif %}">
             Всі
           </a>
           {% for m in month_tabs %}
-            <a href="?semester_id={{ selected_semester_param }}&month={{ m.number }}{% if show_withdrawn %}&withdrawn=1{% endif %}" class="tab-btn {% if selected_month == m.number|stringformat:'s' %}active{% endif %}">
+            <a href="?semester_id={{ selected_semester_param }}&month={{ m.number }}{% if selected_lesson_type != 'all' %}&lesson_type={{ selected_lesson_type }}{% endif %}{% if avg_mode != 'period' %}&avg_mode={{ avg_mode }}{% endif %}{% if show_withdrawn %}&withdrawn=1{% endif %}" class="tab-btn {% if selected_month == m.number|stringformat:'s' %}active{% endif %}">
               {{ m.name }}
             </a>
           {% endfor %}
         </div>
       </div>
+    {% endif %}
+
+    {% if available_lesson_types %}
+      <form method="get" style="display: flex; align-items: center; gap: 0.4rem; margin: 0;">
+        <input type="hidden" name="semester_id" value="{{ selected_semester_param }}">
+        <input type="hidden" name="month" value="{{ selected_month|default:'all' }}">
+        <input type="hidden" name="avg_mode" value="{{ avg_mode|default:'period' }}">
+        {% if show_withdrawn %}<input type="hidden" name="withdrawn" value="1">{% endif %}
+        <label for="lessonTypeFilter" style="font-size: 0.8rem; font-weight: 600; color: var(--text-muted); margin: 0;">Тип:</label>
+        <select id="lessonTypeFilter" name="lesson_type" class="form-select form-select-sm" onchange="this.form.submit()" style="width: auto; min-width: 140px;">
+          <option value="all" {% if selected_lesson_type == 'all' %}selected{% endif %}>Всі уроки</option>
+          {% for lt_code, lt_label in available_lesson_types %}
+            <option value="{{ lt_code }}" {% if selected_lesson_type == lt_code %}selected{% endif %}>{{ lt_label }}</option>
+          {% endfor %}
+        </select>
+      </form>
     {% endif %}
   </div>
 
@@ -267,7 +284,11 @@
           <th class="month-group-th" colspan="{{ group.count }}">{{ group.name }}</th>
           {% empty %}<th class="month-group-th">Уроки</th>{% endfor %}
           {% for key, label in legacy_summary_columns %}<th rowspan="2" title="Раніше збережена підсумкова оцінка">{{ label }}</th>{% endfor %}
-          <th rowspan="2" title="Довідковий середній бал за показаними уроками">Сер. бал</th>
+          <th rowspan="2" title="{% if avg_mode == 'thematic' %}Середній бал від дати останньої тематичної (модульної) до сьогодні (натисніть для перемикання){% else %}Довідковий середній бал за показаними уроками (натисніть для режиму «від тематичної»){% endif %}">
+            <a href="?semester_id={{ selected_semester_param }}&month={{ selected_month|default:'all' }}&lesson_type={{ selected_lesson_type|default:'all' }}&avg_mode={% if avg_mode == 'thematic' %}period{% else %}thematic{% endif %}{% if show_withdrawn %}&withdrawn=1{% endif %}" style="color: inherit; text-decoration: none;">
+              {% if avg_mode == 'thematic' %}Сер.б (тем.){% else %}Сер. бал{% endif %}
+            </a>
+          </th>
         </tr>
         <tr class="lesson-header-row">
           {% for l in lessons %}
@@ -901,6 +922,36 @@
     <button type="button" class="qp-btn qp-special" data-value="П/П" title="Поважна причина">П/П</button>
     <button type="button" class="qp-btn qp-special" data-value="К" title="Коментар">К</button>
     <button type="button" class="qp-btn qp-special" data-value="√" title="Відмітка √ (nz.ua)">√</button>
+  </div>
+</div>
+{% endif %}
+
+{% if can_manage_settings %}
+<div id="journalSettingsModal" class="modal-overlay">
+  <div class="modal-card" style="max-width: 460px;">
+    <div class="modal-header">
+      <h3 class="modal-title">Налаштування журналу</h3>
+      <button type="button" class="modal-close" onclick="closeModal('journalSettingsModal')">&times;</button>
+    </div>
+    <form method="post" action="{% url 'portal:journal_settings' journal_id=journal.id %}">
+      {% csrf_token %}
+      <div class="form-group">
+        <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer;">
+          <input type="checkbox" name="allows_override_teacher" {% if journal.allows_override_teacher %}checked{% endif %}>
+          <span>Дозволити редагування заміні (іншим вчителям школи)</span>
+        </label>
+      </div>
+      <div class="form-group">
+        <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer;">
+          <input type="checkbox" name="is_archived" {% if journal.is_archived %}checked{% endif %}>
+          <span>Архівний журнал (лише для читання та експорту)</span>
+        </label>
+      </div>
+      <div style="display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 1.25rem;">
+        <button type="button" class="btn btn-secondary" onclick="closeModal('journalSettingsModal')">Скасувати</button>
+        <button type="submit" class="btn btn-primary">Зберегти</button>
+      </div>
+    </form>
   </div>
 </div>
 {% endif %}

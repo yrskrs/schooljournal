@@ -5,7 +5,7 @@ from django.urls import reverse
 from apps.accounts.models import User
 from apps.curriculum.models import AcademicYear, Semester, StudentClass, Subject, Student, ClassEnrollment
 from apps.importers.services.pdf_service import JournalPDFExportService
-from apps.journals.models import Journal, Lesson, Grade, LessonType, GradeAPIConnection
+from apps.journals.models import Journal, Lesson, Grade, LessonType, GradeAPIConnection, AuditLog
 from apps.journals.services.nz_service import NZService
 from apps.schools.models import School
 from scripts.nz_structure_parser import parse_nz_journal_structure, inspect_local_project, compare_nz_vs_local
@@ -214,3 +214,102 @@ class NZColumnsAndLinksTests(TestCase):
         self.assertTrue(local_data['nz_column_type_detects_kr'])
         self.assertTrue(local_data['nz_column_type_detects_tem_abbr'])
         self.assertEqual(local_data['missing_thead_types'], [])
+
+    def test_lesson_type_filter_thematic_average_and_journal_settings(self):
+        l1 = Lesson.objects.create(
+            journal=self.journal, date=datetime.date(2026, 9, 5), lesson_number=1,
+            topic="До тематичної", lesson_type=LessonType.ORDINARY, semester=self.sem1,
+        )
+        l_tem = Lesson.objects.create(
+            journal=self.journal, date=datetime.date(2026, 9, 10), lesson_number=1,
+            topic="Тематична 1", lesson_type=LessonType.THEMATIC, semester=self.sem1,
+        )
+        l2 = Lesson.objects.create(
+            journal=self.journal, date=datetime.date(2026, 9, 15), lesson_number=1,
+            topic="Самостійна після", lesson_type=LessonType.QUIZ, semester=self.sem1,
+        )
+        Grade.objects.create(lesson=l1, student=self.student, value='4')
+        Grade.objects.create(lesson=l_tem, student=self.student, value='6')
+        Grade.objects.create(lesson=l2, student=self.student, value='12')
+
+        self.client.force_login(self.teacher)
+        detail_url = reverse('portal:journal_detail', kwargs={'journal_id': self.journal.pk})
+
+        # Lesson type filter keeps only QUIZ column
+        filtered = self.client.get(detail_url, {'semester_id': self.sem1.pk, 'lesson_type': LessonType.QUIZ})
+        self.assertEqual(filtered.status_code, 200)
+        self.assertEqual([l.pk for l in filtered.context['lessons']], [l2.pk])
+
+        # Average mode 'thematic' computes average only from grades after last thematic (12.0, not (4+12)/2 = 8.0)
+        thematic_avg = self.client.get(detail_url, {'semester_id': self.sem1.pk, 'avg_mode': 'thematic'})
+        self.assertEqual(thematic_avg.status_code, 200)
+        self.assertEqual(thematic_avg.context['student_averages'][self.student.pk], 12.0)
+
+        period_avg = self.client.get(detail_url, {'semester_id': self.sem1.pk, 'avg_mode': 'period'})
+        self.assertEqual(period_avg.context['student_averages'][self.student.pk], 8.0)
+
+        # Journal settings modal update by owner
+        settings_url = reverse('portal:journal_settings', kwargs={'journal_id': self.journal.pk})
+        post_resp = self.client.post(settings_url, {'allows_override_teacher': 'on', 'is_archived': 'on'})
+        self.assertEqual(post_resp.status_code, 302)
+        self.journal.refresh_from_db()
+        self.assertTrue(self.journal.allows_override_teacher)
+        self.assertTrue(self.journal.is_archived)
+
+        # Non-owner teacher in same school cannot change journal settings
+        other_teacher = User.objects.create_user(
+            username='other_teacher_settings', password='Password123!',
+            role=User.Role.TEACHER, school=self.school,
+        )
+        self.client.force_login(other_teacher)
+        forbidden = self.client.post(settings_url, {'allows_override_teacher': ''})
+        self.assertEqual(forbidden.status_code, 403)
+
+    def test_owner_can_reopen_archived_journal_settings(self):
+        self.client.force_login(self.teacher)
+        url = reverse('portal:journal_settings', kwargs={'journal_id': self.journal.pk})
+        self.assertEqual(self.client.post(url, {'is_archived': 'on'}).status_code, 302)
+        self.journal.refresh_from_db()
+        self.assertTrue(self.journal.is_archived)
+
+        # An archived journal stays readable and keeps the owner's settings control.
+        detail = self.client.get(reverse('portal:journal_detail', kwargs={'journal_id': self.journal.pk}))
+        self.assertEqual(detail.status_code, 200)
+        self.assertContains(detail, 'journalSettingsModal')
+
+        # The owner can clear the archive flag again.
+        self.assertEqual(self.client.post(url, {}).status_code, 302)
+        self.journal.refresh_from_db()
+        self.assertFalse(self.journal.is_archived)
+        self.assertFalse(self.journal.allows_override_teacher)
+
+    def test_journal_settings_is_post_only_and_audited(self):
+        self.client.force_login(self.teacher)
+        url = reverse('portal:journal_settings', kwargs={'journal_id': self.journal.pk})
+        self.assertEqual(self.client.get(url).status_code, 405)
+        self.assertEqual(self.client.post(url, {'allows_override_teacher': 'on'}).status_code, 302)
+        self.journal.refresh_from_db()
+        self.assertTrue(self.journal.allows_override_teacher)
+        log = AuditLog.objects.filter(target_model='Journal', target_id=str(self.journal.pk)).latest('pk')
+        self.assertEqual(log.changes['allows_override_teacher'], {'old': False, 'new': True})
+
+    def test_invalid_journal_display_filters_fall_back(self):
+        self.client.force_login(self.teacher)
+        detail_url = reverse('portal:journal_detail', kwargs={'journal_id': self.journal.pk})
+        response = self.client.get(detail_url, {'lesson_type': 'NO_SUCH_TYPE', 'avg_mode': 'NO_SUCH_MODE'})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context['selected_lesson_type'], 'all')
+        self.assertEqual(response.context['avg_mode'], 'period')
+
+    def test_thematic_average_without_thematic_uses_all_lessons(self):
+        first = Lesson.objects.create(journal=self.journal, date=datetime.date(2026, 9, 5),
+            lesson_number=1, topic='Перший', lesson_type=LessonType.ORDINARY, semester=self.sem1)
+        second = Lesson.objects.create(journal=self.journal, date=datetime.date(2026, 9, 8),
+            lesson_number=1, topic='Другий', lesson_type=LessonType.ORDINARY, semester=self.sem1)
+        Grade.objects.create(lesson=first, student=self.student, value='4')
+        Grade.objects.create(lesson=second, student=self.student, value='8')
+        self.client.force_login(self.teacher)
+        response = self.client.get(reverse('portal:journal_detail', kwargs={'journal_id': self.journal.pk}),
+            {'semester_id': self.sem1.pk, 'avg_mode': 'thematic'})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context['student_averages'][self.student.pk], 6.0)
