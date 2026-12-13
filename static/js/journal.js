@@ -576,7 +576,7 @@ function openEditLessonModalById(id) {
   const lesson = journalLessonData().find(l => l.id === id);
   if (!lesson) return;
   const [year, month, day] = lesson.date.split('-');
-  openEditLessonModal(id, `${day}.${month}.${year}`, lesson.number, lesson.topic, lesson.homework, lesson.type, lesson.notes);
+  openEditLessonModal(id, `${day}.${month}.${year}`, lesson.number, lesson.topic, lesson.homework, lesson.type, lesson.notes, lesson.column_label || '');
   document.getElementById('edit_date_input').value = lesson.date;
   document.getElementById('edit_date_input').readOnly = lesson.nz_bound;
   document.getElementById('edit_date_hint').textContent = lesson.nz_bound ? 'Онлайн-дата: змініть її на nz.ua або обміняйте теми.' : 'Урок можна перенести на іншу дату.';
@@ -888,7 +888,7 @@ function initAssessmentSources() {
 }
 
 // Заповнення модального вікна редагування уроку
-function openEditLessonModal(id, date, number, topic, hw, type, notes) {
+function openEditLessonModal(id, date, number, topic, hw, type, notes, columnLabel = '') {
   document.getElementById('edit_lesson_id').value = id;
   document.getElementById('edit_lesson_date').textContent = date;
   document.getElementById('edit_lesson_number').textContent = number;
@@ -896,6 +896,8 @@ function openEditLessonModal(id, date, number, topic, hw, type, notes) {
   document.getElementById('edit_lesson_hw').value = hw;
   document.getElementById('edit_lesson_type').value = type;
   document.getElementById('edit_lesson_notes').value = notes;
+  const colLabelInput = document.getElementById('edit_lesson_column_label');
+  if (colLabelInput) colLabelInput.value = columnLabel || '';
 
   // Set form action dynamically
   const form = document.getElementById('editLessonForm');

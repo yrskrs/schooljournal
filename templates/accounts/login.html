@@ -15,12 +15,12 @@
     {% for acc in saved_nz_accounts %}
     <div class="login-saved"><strong>{{ acc.user.get_full_name_ukr }}</strong><p>{{ acc.login|default:acc.user.username }}</p>
       {% if acc.user.school %}<p>{{ acc.user.school.short_name|default:acc.user.school.name }}</p>{% endif %}
-      <form method="post" action="{% url 'nz_quick_login' %}">{% csrf_token %}<input type="hidden" name="account_id" value="{{ acc.id }}"><button type="submit" class="btn btn-primary">Увійти як {{ acc.user.get_short_name_ukr }}</button></form>
+      <form method="post" action="{% url 'nz_quick_login' %}" data-busy-label="Вхід у журнал…">{% csrf_token %}<input type="hidden" name="account_id" value="{{ acc.id }}"><button type="submit" class="btn btn-primary">Увійти як {{ acc.user.get_short_name_ukr }}</button></form>
     </div>{% endfor %}
   </section>{% endif %}
   <section id="panel-nz" aria-labelledby="tab-nz" data-login-panel="nz">
     <h2>Акаунт nz.ua</h2><p class="login-hint">Використайте логін і пароль порталу. Особистий профіль журналу створиться автоматично.</p>
-    <form method="post" action="{% url 'nz_login' %}">{% csrf_token %}<input type="hidden" name="auth_method" value="credentials">
+    <form method="post" action="{% url 'nz_login' %}" data-busy-label="Перевірка акаунта nz.ua…">{% csrf_token %}<input type="hidden" name="auth_method" value="credentials">
       <div class="form-group"><label for="nz-username">Логін / Email nz.ua</label><input id="nz-username" type="text" name="login" autocomplete="username" class="form-control" required></div>
       <div class="form-group"><label for="nz-password">Пароль nz.ua</label><input id="nz-password" type="password" name="password" autocomplete="current-password" class="form-control" required></div>
       <label class="login-remember"><input type="checkbox" name="remember_device" value="1"> Запам’ятати вхід на особистому пристрої</label>
@@ -30,7 +30,7 @@
   </section>
   <section id="panel-local" aria-labelledby="tab-local" data-login-panel="local">
     <h2>Локальний профіль</h2><p class="login-hint">Обліковий запис, створений у цьому журналі.</p>
-    <form method="post" action="{% url 'login' %}{% if request.GET.next %}?next={{ request.GET.next|urlencode }}{% endif %}">{% csrf_token %}
+    <form method="post" action="{% url 'login' %}{% if request.GET.next %}?next={{ request.GET.next|urlencode }}{% endif %}" data-busy-label="Вхід у журнал…">{% csrf_token %}
       {{ form.non_field_errors }}
       <div class="form-group"><label for="{{ form.username.id_for_label }}">Логін у журналі</label>{{ form.username }}{{ form.username.errors }}</div>
       <div class="form-group"><label for="{{ form.password.id_for_label }}">Пароль</label>{{ form.password }}{{ form.password.errors }}</div>

@@ -196,7 +196,7 @@ document.addEventListener('submit', async event => {
   rememberPagePosition();
   // Journal mutations return fresh HTML through the existing authenticated POST routes.
   if (!form.closest('#journalLiveContent') || form.target === '_blank') {
-    beginSiteBusy('Збереження…');
+    beginSiteBusy(form.dataset.busyLabel || 'Збереження…');
     return;
   }
   event.preventDefault();

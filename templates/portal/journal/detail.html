@@ -90,10 +90,10 @@
             <a href="{% url 'portal:export_students' journal_id=journal.id %}?format=xlsx" class="btn btn-secondary btn-sm">
               📤 Список учнів (XLSX)
             </a>
-            <a href="{% url 'portal:export_journal_xlsx' journal.id %}" class="btn btn-secondary btn-sm">
+            <a href="{% url 'portal:export_journal_xlsx' journal.id %}{% if selected_semester %}?semester_id={{ selected_semester.id }}{% endif %}" class="btn btn-secondary btn-sm">
               📊 Оцінки журналу (XLSX)
             </a>
-            <a href="{% url 'portal:export_journal_pdf' journal.id %}" class="btn btn-secondary btn-sm" target="_blank">
+            <a href="{% url 'portal:export_journal_pdf' journal.id %}{% if selected_semester %}?semester_id={{ selected_semester.id }}{% endif %}" class="btn btn-secondary btn-sm" target="_blank">
               📄 Роздруківка журналу (PDF)
             </a>
             <div style="border-top: 1px solid var(--border); margin: 0.25rem 0;"></div>
@@ -273,28 +273,17 @@
           {% for l in lessons %}
             <th class="lesson-th {% if l.starts_month %}month-start{% endif %}"
                 data-lesson-id="{{ l.id }}"
-                title="Урок {{ l.lesson_number }} на {{ l.date|date:'d.m.Y' }}: {{ l.topic }}. {% if can_edit %}Клацніть для редагування відомостей.{% endif %}"
+                title="Урок {{ l.lesson_number }} на {{ l.date|date:'d.m.Y' }}: {{ l.topic }}{% if l.nus_index %} ({{ l.nus_index }}){% endif %}. {% if can_edit %}Клацніть для редагування відомостей.{% endif %}"
                 {% if can_edit %}
                 onclick="openEditLessonModalById({{ l.id }})"
                 {% endif %}>
               <div class="lesson-date">{{ l.date|date:"d.m" }}</div>
               <div class="lesson-num-badge">№{{ l.lesson_number }}{% if l.lesson_time %} · {{ l.lesson_time|time:"H:i" }}{% endif %}</div>
-              {% if l.lesson_type == 'QUIZ' %}
-                <span class="lesson-type-badge badge-quiz">СР</span>
-              {% elif l.lesson_type == 'TEST' %}
-                <span class="lesson-type-badge badge-test">КР</span>
-              {% elif l.lesson_type == 'THEMATIC' %}
-                <span class="lesson-type-badge badge-thematic">ТЕМ</span>
-              {% elif l.lesson_type == 'MODULAR' %}<span class="lesson-type-badge badge-thematic">МОД</span>
-              {% elif l.lesson_type == 'THEMATIC_NUSH' %}<span class="lesson-type-badge badge-thematic">ТЕМ НУШ</span>
-              {% elif l.lesson_type == 'SEMESTER_1' %}<span class="lesson-type-badge badge-thematic">I сем</span>
-              {% elif l.lesson_type == 'SEMESTER_2' %}<span class="lesson-type-badge badge-thematic">II сем</span>
-              {% elif l.lesson_type == 'SEMESTER_1_NUSH' %}<span class="lesson-type-badge badge-thematic">I сем НУШ</span>
-              {% elif l.lesson_type == 'SEMESTER_2_NUSH' %}<span class="lesson-type-badge badge-thematic">II сем НУШ</span>
-              {% elif l.lesson_type == 'ANNUAL' %}<span class="lesson-type-badge badge-thematic">Річна</span>
-              {% elif l.lesson_type == 'PRACTICAL' %}
-                <span class="lesson-type-badge badge-practical">ПР</span>
-              {% endif %}
+              {% with caption=l.get_column_caption %}
+                {% if caption %}
+                  <span class="lesson-type-badge {{ l.get_column_badge_class }}"{% if l.nus_index %} title="{{ l.nus_index }}"{% endif %}>{{ caption }}</span>
+                {% endif %}
+              {% endwith %}
             </th>
           {% empty %}
             <th style="padding: 1.5rem; color: var(--text-muted); font-weight: normal;">
@@ -721,6 +710,11 @@
       </div>
 
       <div class="form-group">
+        <label class="form-label" for="create_lesson_column_label">Підпис стовпчика (необов'язково)</label>
+        <input type="text" name="column_label" id="create_lesson_column_label" class="form-control" maxlength="40" placeholder="напр. Зошит, Диктант, ГР1">
+      </div>
+
+      <div class="form-group">
         <label class="form-label">Примітка до уроку</label>
         <input type="text" name="notes" class="form-control" placeholder="Додаткові відомості">
       </div>
@@ -783,6 +777,11 @@
       <div class="form-group">
         <label class="form-label">Домашнє завдання</label>
         <textarea name="homework" id="edit_lesson_hw" class="form-control" rows="2"></textarea>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="edit_lesson_column_label">Підпис стовпчика (необов'язково)</label>
+        <input type="text" name="column_label" id="edit_lesson_column_label" class="form-control" maxlength="40" placeholder="напр. Зошит, Диктант, ГР1">
       </div>
 
       <div class="form-group">
@@ -890,6 +889,18 @@
     <button type="button" class="qp-btn qp-special" data-value="НЕЗАР" title="Не зараховано">НЕЗАР</button>
     <button type="button" class="qp-btn qp-special" data-value="ЗВ" title="Звільнено">ЗВ</button>
     <button type="button" class="qp-btn qp-special" data-value="Н/А" title="Не атестовано">Н/А</button>
+  </div>
+  <div class="quick-picker-special-row" style="margin-top: 0.3rem; flex-wrap: wrap;">
+    <button type="button" class="qp-btn qp-special" data-value="ВИВЧ" title="Вивчав">ВИВЧ</button>
+    <button type="button" class="qp-btn qp-special" data-value="П" title="Початковий рівень">П</button>
+    <button type="button" class="qp-btn qp-special" data-value="С" title="Середній рівень">С</button>
+    <button type="button" class="qp-btn qp-special" data-value="Д" title="Достатній рівень">Д</button>
+    <button type="button" class="qp-btn qp-special" data-value="В" title="Високий рівень">В</button>
+    <button type="button" class="qp-btn qp-special" data-value="Н/О" title="Немає оцінки">Н/О</button>
+    <button type="button" class="qp-btn qp-special" data-value="ЗАУВ" title="Зауваження">ЗАУВ</button>
+    <button type="button" class="qp-btn qp-special" data-value="П/П" title="Поважна причина">П/П</button>
+    <button type="button" class="qp-btn qp-special" data-value="К" title="Коментар">К</button>
+    <button type="button" class="qp-btn qp-special" data-value="√" title="Відмітка √ (nz.ua)">√</button>
   </div>
 </div>
 {% endif %}

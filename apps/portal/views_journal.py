@@ -236,7 +236,7 @@ def journal_detail(request, journal_id):
         lesson.sequence_number = sequence_numbers.get(lesson.pk)
     lesson_choices = [{
         'id': l.pk, 'date': l.date.isoformat(), 'number': l.lesson_number,
-        'topic': l.topic, 'homework': l.homework, 'type': l.lesson_type, 'notes': l.notes,
+        'topic': l.topic, 'homework': l.homework, 'type': l.lesson_type, 'column_label': l.column_label, 'notes': l.notes,
         'time': l.lesson_time.strftime('%H:%M') if l.lesson_time else '',
         'homework_target': (f'lesson:{l.homework_due_lesson_id}' if l.homework_due_lesson_id else
                             f'plan:{l.homework_due_plan_topic_id}' if l.homework_due_plan_topic_id else
@@ -817,7 +817,7 @@ def lesson_create(request, journal_id):
                     journal=journal, date=lesson_date,
                     lesson_number=number if index == 0 else next_lesson_number(journal, lesson_date),
                     lesson_time=data['lesson_time'], topic=data['topic'], homework=data['homework'],
-                    lesson_type=data['lesson_type'], notes=data['notes'], linked_plan_topic=plan if index == 0 else None,
+                    lesson_type=data['lesson_type'], column_label=(data.get('column_label') or '').strip(), notes=data['notes'], linked_plan_topic=plan if index == 0 else None,
                     semester=next((s for s in semesters if s.start_date <= lesson_date <= s.end_date), None),
                     is_synced_to_nz=False, created_by=request.user,
                 ))
@@ -905,6 +905,8 @@ def lesson_edit(request, journal_id, lesson_id):
                 raise ValueError('На цю дату номер уже зайнятий. Оберіть інший номер або обмін темами.')
             for field in ('date', 'lesson_time', 'topic', 'homework', 'lesson_type', 'notes'):
                 setattr(lesson, field, data[field])
+            if 'column_label' in request.POST:
+                lesson.column_label = (data.get('column_label') or '').strip()
             lesson.lesson_number = number
             lesson.semester = journal.academic_year.semesters.filter(start_date__lte=lesson.date, end_date__gte=lesson.date).first()
             if 'homework_target' in request.POST:

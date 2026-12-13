@@ -1,5 +1,6 @@
 """Synthetic migration and credential tests; no network or production database."""
 import copy
+import datetime as dt
 import uuid
 
 from django.apps import apps
@@ -157,15 +158,33 @@ class LegacyConnectionMigrationTests(TransactionTestCase):
         # additive migrations such as 0023.
         new_target = executor.loader.graph.leaf_nodes()
         executor.migrate(old_target)
-        fixtures.JournalWorkflowsTests.setUp(self)
         old_apps = executor.loader.project_state(old_target).apps
+        OldSchool = old_apps.get_model('schools', 'School')
+        OldUser = old_apps.get_model('accounts', 'User')
+        OldYear = old_apps.get_model('curriculum', 'AcademicYear')
+        OldClass = old_apps.get_model('curriculum', 'StudentClass')
+        OldSubject = old_apps.get_model('curriculum', 'Subject')
+        OldStudent = old_apps.get_model('curriculum', 'Student')
+        OldJournal = old_apps.get_model('journals', 'Journal')
+        OldLesson = old_apps.get_model('journals', 'Lesson')
+        OldGrade = old_apps.get_model('journals', 'Grade')
+        OldMapping = old_apps.get_model('journals', 'GradeStudentMapping')
         Binding = old_apps.get_model('journals', 'GradeAPIConnection')
+
+        school = OldSchool.objects.create(name='Історична школа')
+        self.teacher = OldUser.objects.create(username='synthetic_legacy_teacher', role='TEACHER', school=school)
+        year = OldYear.objects.create(school=school, name='2026/2027', start_date=dt.date(2026, 9, 1), end_date=dt.date(2027, 6, 30))
+        student_class = OldClass.objects.create(school=school, academic_year=year, name='7-А')
+        subject = OldSubject.objects.create(school=school, name='Математика')
+        self.journal = OldJournal.objects.create(school=school, academic_year=year, student_class=student_class, subject=subject, teacher=self.teacher)
+        self.student = OldStudent.objects.create(school=school, first_name='Учень', last_name='Вигаданий')
+        self.l1 = OldLesson.objects.create(journal=self.journal, date=dt.date(2026, 9, 5), topic='Тема A', lesson_number=1)
         binding = Binding.objects.create(journal_id=self.journal.pk, name='Історичне підключення',
             source='schooltest', contract_version=2, source_class_id='7', source_subject_id='2',
             url='http://10.44.1.13:8000/api/v2/journal/grades/', api_key='synthetic-legacy-secret',
             roster_cache={'instance_id': '11111111-1111-4111-8111-111111111111'})
-        GradeStudentMapping.objects.create(connection_id=binding.pk, external_id='41', student=self.student)
-        grade = Grade.objects.create(student=self.student, lesson=self.l1, value='11', created_by=self.teacher)
+        OldMapping.objects.create(connection_id=binding.pk, external_id='41', student=self.student)
+        grade = OldGrade.objects.create(student=self.student, lesson=self.l1, value='11', created_by=self.teacher)
         executor = MigrationExecutor(connection)
         executor.migrate(new_target)
         migrated = GradeAPIConnection.objects.get(pk=binding.pk)

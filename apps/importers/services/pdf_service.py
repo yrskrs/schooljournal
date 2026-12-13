@@ -230,9 +230,7 @@ class JournalPDFExportService:
             ]
             for l in chunk_lessons:
                 d_str = l.date.strftime('%d.%m')
-                t_label = {'TEST': 'КР', 'THEMATIC': 'ТЕМ', 'MODULAR': 'МОД', 'THEMATIC_NUSH': 'ТЕМ НУШ',
-                           'SEMESTER_1': 'I сем', 'SEMESTER_2': 'II сем', 'SEMESTER_1_NUSH': 'I сем НУШ',
-                           'SEMESTER_2_NUSH': 'II сем НУШ', 'ANNUAL': 'Річна'}.get(l.lesson_type, '')
+                t_label = l.get_column_caption()
                 lbl = f"<b>{d_str}</b><br/>{t_label}" if t_label else f"<b>{d_str}</b>"
                 header_row.append(Paragraph(lbl, cell_header_style))
 

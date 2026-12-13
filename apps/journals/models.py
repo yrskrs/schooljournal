@@ -187,6 +187,18 @@ class Lesson(models.Model):
         verbose_name="Тип уроку"
     )
     notes = models.CharField(max_length=255, blank=True, verbose_name="Примітка")
+    column_label = models.CharField(
+        max_length=40,
+        blank=True,
+        default="",
+        verbose_name="Підпис стовпчика"
+    )
+    nus_index = models.CharField(
+        max_length=120,
+        blank=True,
+        default="",
+        verbose_name="Індекс НУШ"
+    )
     linked_plan_topic = models.ForeignKey(
         LessonPlanTopic,
         on_delete=models.SET_NULL,
@@ -239,6 +251,36 @@ class Lesson(models.Model):
     def __str__(self):
         return f"{self.date.strftime('%d.%m.%Y')} (#{self.lesson_number}): {self.topic}"
 
+    COLUMN_CAPTIONS = {
+        LessonType.QUIZ: 'СР',
+        LessonType.TEST: 'КР',
+        LessonType.THEMATIC: 'ТЕМ',
+        LessonType.MODULAR: 'МОД',
+        LessonType.THEMATIC_NUSH: 'ТЕМ НУШ',
+        LessonType.SEMESTER_1: 'I сем',
+        LessonType.SEMESTER_2: 'II сем',
+        LessonType.SEMESTER_1_NUSH: 'I сем НУШ',
+        LessonType.SEMESTER_2_NUSH: 'II сем НУШ',
+        LessonType.ANNUAL: 'Річна',
+        LessonType.PRACTICAL: 'ПР',
+        LessonType.LAB: 'Лаб',
+        LessonType.EXAM: 'Залік',
+    }
+
+    def get_column_caption(self):
+        """Short header caption shown in the gradebook table and PDF."""
+        return (self.column_label or '').strip() or self.COLUMN_CAPTIONS.get(self.lesson_type, '')
+
+    def get_column_badge_class(self):
+        """CSS badge class matching the lesson column type."""
+        if self.lesson_type == LessonType.QUIZ:
+            return 'badge-quiz'
+        if self.lesson_type in (LessonType.TEST, LessonType.EXAM):
+            return 'badge-test'
+        if self.lesson_type in (LessonType.PRACTICAL, LessonType.LAB):
+            return 'badge-practical'
+        return 'badge-thematic'
+
     def get_calendar_lesson_number(self):
         """
         Порядковий номер уроку за календарним плануванням / навчальним журналом.
@@ -289,7 +331,7 @@ class Lesson(models.Model):
         return ""
 
 
-SPECIAL_GRADE_VALUES = ('ЗАР', 'НЕЗАР', 'ЗВ', 'Н/А', 'Н/З', 'ВИВЧ', 'П', 'С', 'Д', 'В', 'Н/О', 'ЗАУВ', 'П/П', 'К')
+SPECIAL_GRADE_VALUES = ('ЗАР', 'НЕЗАР', 'ЗВ', 'Н/А', 'Н/З', 'ВИВЧ', 'П', 'С', 'Д', 'В', 'Н/О', 'ЗАУВ', 'П/П', 'К', '√')
 
 
 class Grade(models.Model):

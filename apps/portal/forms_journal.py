@@ -45,6 +45,7 @@ class LessonForm(SchoolTimeSelectionMixin, forms.Form):
     topic = forms.CharField(max_length=255)
     homework = forms.CharField(required=False, widget=forms.Textarea)
     lesson_type = forms.ChoiceField(choices=LessonType.choices)
+    column_label = forms.CharField(max_length=40, required=False)
     notes = forms.CharField(max_length=255, required=False)
     plan_topic_id = forms.IntegerField(min_value=1, required=False)
     insert_before_id = forms.IntegerField(min_value=1, required=False)

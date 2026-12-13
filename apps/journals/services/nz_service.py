@@ -80,7 +80,7 @@ class NZService:
         'НЕЗАР': 33, 'Н/З': 33, 'Н/А': 2,
         'ЗВ': 4,
         'ВИВЧ': 5, 'П': 24, 'С': 25, 'Д': 26, 'В': 27,
-        'Н/О': 28, 'ЗАУВ': 29, 'П/П': 30, 'К': 32,
+        'Н/О': 28, 'ЗАУВ': 29, 'П/П': 30, '√': 31, 'К': 32,
         '': 0,
     }
 
@@ -95,7 +95,7 @@ class NZService:
         5: ('grade', 'ВИВЧ'),
         24: ('grade', 'П'), 25: ('grade', 'С'), 26: ('grade', 'Д'),
         27: ('grade', 'В'), 28: ('grade', 'Н/О'), 29: ('grade', 'ЗАУВ'),
-        30: ('grade', 'П/П'), 32: ('grade', 'К'),
+        30: ('grade', 'П/П'), 31: ('grade', '√'), 32: ('grade', 'К'),
         6: ('grade', '1'),
         7: ('grade', '2'),
         8: ('grade', '3'),
@@ -700,6 +700,8 @@ class NZService:
                             pass
 
             column_type = self._column_type(cell, parsed_date or last_parsed_date)
+            column_label = self._column_caption(cell)
+            nus_index = self._column_nus_index(cell)
             if not parsed_date and column_type != LessonType.ORDINARY:
                 parsed_date = last_parsed_date
             if parsed_date:
@@ -739,6 +741,8 @@ class NZService:
                 'homework': hw_info.get('homework', ''),
                 'homework_due_date': hw_info.get('homework_due_date'),
                 'lesson_type': column_type,
+                'column_label': column_label,
+                'nus_index': nus_index,
             }
             lessons_data.append(lesson_obj)
 
@@ -982,6 +986,9 @@ class NZService:
     @staticmethod
     def _column_type(cell, lesson_date=None):
         text = cell.get_text(' ', strip=True).lower().replace('і', 'i')
+        classes = set(cell.get('class') or [])
+        span_classes = {cls for sp in cell.find_all('span') for cls in (sp.get('class') or [])}
+        all_classes = classes | span_classes
         if 'рiчн' in text:
             return LessonType.ANNUAL
         if re.search(r'сем(?:естр|[.\s]|$)', text):
@@ -991,11 +998,52 @@ class NZService:
             return LessonType.SEMESTER_2 if second else LessonType.SEMESTER_1
         if 'модул' in text:
             return LessonType.MODULAR
-        if 'темат' in text:
+        if 'pt-tr-head' in all_classes or 'pt-tr' in all_classes or 'темат' in text or re.search(r'(?:^|\s)тем(?:\s|$)', text):
             if 'нуш' in text:
                 return LessonType.THEMATIC_NUSH
             return LessonType.THEMATIC
+        if 'pt-kr-head' in all_classes or 'к/р' in text or 'контр' in text:
+            return LessonType.TEST
+        if 'pt-sem-head' in all_classes or 'с/р' in text or 'самост' in text:
+            return LessonType.QUIZ
+        if 'п/р' in text or 'практ' in text:
+            return LessonType.PRACTICAL
+        if 'лаб' in text:
+            return LessonType.LAB
+        if 'залiк' in text or 'iспит' in text:
+            return LessonType.EXAM
         return LessonType.ORDINARY
+
+    @staticmethod
+    def _column_caption(cell) -> str:
+        """Extract the visible column caption badge/label from an nz.ua header cell."""
+        for sp in cell.find_all('span'):
+            sp_classes = sp.get('class') or []
+            if 'pt-month' in sp_classes:
+                continue
+            if any(c.endswith('-head') or c.startswith('pt-') for c in sp_classes):
+                txt = sp.get_text(' ', strip=True)
+                if txt and not txt.isdigit():
+                    return txt[:40]
+        link = cell.find('a')
+        if link:
+            ltxt = link.get_text(' ', strip=True)
+            if ltxt and not ltxt.isdigit() and not re.fullmatch(r'\d{1,2}\.\d{1,2}(?:\.\d{2,4})?', ltxt):
+                return ltxt[:40]
+        return ''
+
+    @staticmethod
+    def _column_nus_index(cell) -> str:
+        """Extract optional NUSH result group / index label if present in header."""
+        candidates = [cell.get('data-nus-index') or '', cell.get('title') or '', cell.get_text(' ', strip=True)]
+        link = cell.find('a')
+        if link:
+            candidates.append(link.get('title') or '')
+        for raw in candidates:
+            m = re.search(r'\b(ГР\s*[1-4](?:\s*[^\n,;]{0,40})?)', raw, re.I)
+            if m:
+                return m.group(1).strip()[:120]
+        return ''
 
     @transaction.atomic
     def import_journal_to_local(
@@ -1244,7 +1292,13 @@ class NZService:
                     lesson.homework_due_plan_topic = None
                     lesson.homework_for_next_lesson = False
                     lesson.lesson_type = l_info.get('lesson_type', lesson.lesson_type)
+                    lesson.column_label = l_info.get('column_label', '')
+                    lesson.nus_index = l_info.get('nus_index', '')
                 else:
+                    if not lesson.column_label and l_info.get('column_label'):
+                        lesson.column_label = l_info['column_label']
+                    if not lesson.nus_index and l_info.get('nus_index'):
+                        lesson.nus_index = l_info['nus_index']
                     if (not lesson.homework or lesson.homework == lesson.nz_last_synced_homework) and hw:
                         lesson.homework = hw
                         lesson.homework_due_date = l_info.get('homework_due_date')
@@ -1269,6 +1323,8 @@ class NZService:
                     homework=hw,
                     homework_due_date=l_info.get('homework_due_date'),
                     lesson_type=l_info.get('lesson_type', LessonType.ORDINARY),
+                    column_label=l_info.get('column_label', ''),
+                    nus_index=l_info.get('nus_index', ''),
                     nz_schedule_id=sch_id,
                     is_synced_to_nz=True,
                     nz_last_synced_topic=topic,

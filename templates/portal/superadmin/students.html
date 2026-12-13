@@ -46,10 +46,10 @@
 
     {% if selected_class %}
       <div style="margin-left: auto; display: flex; gap: 0.5rem;">
-        <a href="{% url 'portal:export_students' %}?class_id={{ selected_class.id }}&format=xlsx" class="btn btn-secondary btn-sm">
+        <a href="{% url 'portal:export_class_students' %}?class_id={{ selected_class.id }}&format=xlsx" class="btn btn-secondary btn-sm">
           Експорт XLSX
         </a>
-        <a href="{% url 'portal:export_students' %}?class_id={{ selected_class.id }}&format=csv" class="btn btn-secondary btn-sm">
+        <a href="{% url 'portal:export_class_students' %}?class_id={{ selected_class.id }}&format=csv" class="btn btn-secondary btn-sm">
           Експорт CSV
         </a>
       </div>

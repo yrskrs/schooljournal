@@ -124,6 +124,7 @@ urlpatterns = [
     path('journal/<int:journal_id>/export/pdf/', views_import_export.export_journal_pdf_view, name='export_journal_pdf'),
     path('journal/<int:journal_id>/students/import/', views_import_export.import_students_view, name='import_students'),
     path('journal/<int:journal_id>/students/export/', views_import_export.export_students_view, name='export_students'),
+    path('admin-portal/students/export/', views_import_export.export_students_view, name='export_class_students'),
     path('journal/<int:journal_id>/topics/import/', views_import_export.import_topics_view, name='import_topics'),
     path('journal/<int:journal_id>/topics/export/', views_import_export.export_topics_view, name='export_topics'),
     path('template/<str:template_type>/<str:fmt>/', views_import_export.download_template, name='download_template'),

@@ -4,7 +4,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.http import HttpResponse, Http404
-from apps.portal.permissions import has_journal_access, superadmin_required
+from apps.portal.permissions import has_journal_access, superadmin_required, admin_schools
 from apps.curriculum.models import StudentClass, Student
 from apps.journals.models import Journal, AuditLog
 from apps.importers.services.student_service import StudentImportService
@@ -76,10 +76,10 @@ def import_students_view(request, journal_id=None):
         school = journal.school
         target_class = journal.student_class
     else:
-        if not request.user.is_superadmin_user:
+        if not request.user.is_school_admin_user:
             raise PermissionDenied()
         school_id = request.GET.get('school_id') or request.POST.get('school_id')
-        school = get_object_or_404(request.user.schools if hasattr(request.user, 'schools') else None or school, id=school_id)
+        school = get_object_or_404(admin_schools(request.user), id=school_id)
 
     step = 'upload'
     preview_result = None
@@ -155,10 +155,13 @@ def export_students_view(request, journal_id=None):
         ).distinct().order_by('last_name', 'first_name')
         class_name = student_class.name
     else:
-        if not request.user.is_superadmin_user:
+        if not request.user.is_school_admin_user:
             raise PermissionDenied()
         class_id = request.GET.get('class_id')
-        student_class = get_object_or_404(StudentClass, id=class_id)
+        student_class = get_object_or_404(
+            StudentClass.objects.filter(school__in=admin_schools(request.user)),
+            id=class_id,
+        )
         students = Student.objects.filter(
             enrollments__student_class=student_class
         ).distinct().order_by('last_name', 'first_name')

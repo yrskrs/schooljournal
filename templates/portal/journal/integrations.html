@@ -54,7 +54,7 @@
             Через це оцінки та учні надходять з іншого класу!
           </div>
         </div>
-        <button type="button" class="btn btn-warning btn-sm" onclick="switchApiTab('connections'); document.getElementById('editConnection_{{ api.id }}').scrollIntoView({behavior: 'smooth'});" style="font-weight: 600;">
+        <button type="button" class="btn btn-warning btn-sm" onclick="switchApiTab('connections'); const card = document.getElementById('connectionCard_{{ api.id }}'); if (card) card.scrollIntoView({behavior: 'smooth'}); const sec = document.getElementById('editSection_{{ api.id }}'); if (sec) sec.style.display = 'block';" style="font-weight: 600;">
           Виправити клас
         </button>
       </div>
