@@ -60,6 +60,9 @@
                 {% if log.details.dry_run %}
                   <span class="badge" style="background: #64748b; color: white; font-size: 0.75rem; margin-left: 0.25rem;">Dry-Run</span>
                 {% endif %}
+                {% if log.details.use_nearest_free_cell %}
+                  <span class="badge" style="background: #0284c7; color: white; font-size: 0.75rem; margin-left: 0.25rem;" title="Опція: ставити оцінку в найближчу вільну клітинку, якщо зайнято">Вільна клітинка{% if log.details.relocated_count %}: {{ log.details.relocated_count }}{% endif %}</span>
+                {% endif %}
               </td>
               <td style="padding: 0.75rem 1rem; font-weight: 600;">
                 {{ log.items_count }}
@@ -85,6 +88,9 @@
                             <span style="color: #dc2626;">&#10007;</span>
                           {% endif %}
                           {{ itm.item }}
+                          {% if itm.relocated and itm.message %}
+                            <span style="color: #0284c7; font-style: italic;">({{ itm.message }})</span>
+                          {% endif %}
                           {% if itm.error %}
                             <span style="color: #dc2626; font-style: italic;">({{ itm.error }})</span>
                           {% endif %}

@@ -19,6 +19,7 @@ from apps.curriculum.models import (
 )
 from apps.journals.models import Journal, Lesson, Grade, Attendance, NZAccount, NZSyncLog, LessonType, AuditLog
 from .journal_lifecycle import clear_journal_content
+from .scheduling import SUMMARY_TYPES
 
 logger = logging.getLogger(__name__)
 
@@ -832,7 +833,8 @@ class NZService:
             'buzzers': buzzers,
         }
 
-    def fetch_journal_data(self, nz_journal_id: str, nz_subgroup_id: str = "", html_content: str = None) -> dict:
+    def fetch_journal_data(self, nz_journal_id: str, nz_subgroup_id: str = "", html_content: str = None,
+                           include_schedule_details: bool = True) -> dict:
         """
         Завантажити та розпарсити повний вміст журналу з nz.ua:
         - Список учнів (nz_student_id, ПІБ)
@@ -913,7 +915,7 @@ class NZService:
             lesson['col_index'] = index
 
         # 0.5. Парсимо дзвінки (buzzers), якщо ще не визначено
-        if not buzzers and self.session and self.session.cookies.get('PHPSESSID'):
+        if include_schedule_details and not buzzers and self.session and self.session.cookies.get('PHPSESSID'):
             try:
                 resp_add = self.session.get(f"{self.BASE_URL}/journal/add-edit-lesson?journal={nz_journal_id}", timeout=10)
                 if resp_add.status_code == 200 and '/login' not in str(resp_add.url):
@@ -922,7 +924,7 @@ class NZService:
                 pass
 
         # Якщо сесія активна онлайн — завантажуємо розклад уроків
-        if self.session and self.session.cookies.get('PHPSESSID'):
+        if include_schedule_details and self.session and self.session.cookies.get('PHPSESSID'):
             schedule_cache = {}
             for les in lessons_data:
                 s_id = les.get('nz_schedule_id')
@@ -1702,7 +1704,195 @@ class NZService:
             return 'nz.ua відхилив зміну оцінки.'
         return ''
 
-    def _mark_saved(self, response, journal, active, mark_id, value):
+    @staticmethod
+    def _normalize_mark_value(value) -> str:
+        text = str(value or '').strip().upper()
+        return {'Н/З': 'НЕЗАР'}.get(text, text)
+
+    @classmethod
+    def _decode_remote_mark(cls, mark) -> tuple[str | None, str | None, str]:
+        if not isinstance(mark, dict):
+            return None, None, ''
+        mark_id = mark.get('mark_id')
+        if mark_id and mark_id in cls.MARK_MAP_FROM_NZ:
+            info = cls.MARK_MAP_FROM_NZ[mark_id]
+            if info[0] == 'attendance':
+                return 'attendance', info[1], info[2]
+            return 'grade', None, info[1]
+        raw_val = str(mark.get('value') or '').strip().upper()
+        if raw_val in ('Н', 'N'):
+            return 'attendance', Attendance.Status.ABSENT_UNEXCUSED, 'Н'
+        if raw_val in ('ХВ', 'HB', 'БОЛ'):
+            return 'attendance', Attendance.Status.ABSENT_EXCUSED, 'ХВ'
+        if raw_val in ('ЗП', 'ОП'):
+            return 'attendance', Attendance.Status.LATE, 'ЗП'
+        if raw_val:
+            return 'grade', None, raw_val
+        return None, None, ''
+
+    def _prepare_nearest_free_context(self, journal: Journal) -> dict:
+        snapshot = self.fetch_journal_data(
+            journal.nz_journal_id, journal.nz_subgroup_id, include_schedule_details=False
+        )
+        if not isinstance(snapshot, dict) or not all(
+            isinstance(snapshot.get(key), list) for key in ('students', 'lessons', 'marks')
+        ):
+            raise NZServiceError('Не вдалося прочитати актуальну сітку nz.ua для перевірки зайнятих клітинок.')
+        remote_student_ids = {str(s['nz_student_id']) for s in snapshot['students'] if s.get('nz_student_id')}
+        remote_lesson_ids = {str(l['nz_schedule_id']) for l in snapshot['lessons'] if l.get('nz_schedule_id')}
+        remote_marks_map = {}
+        remote_occupied = set()
+        for mark in snapshot['marks']:
+            st_id = str(mark.get('nz_student_id') or '')
+            sch_id = str(mark.get('nz_schedule_id') or '')
+            if not st_id or not sch_id:
+                continue
+            cell_key = (st_id, sch_id)
+            kind, _, _ = self._decode_remote_mark(mark)
+            if kind is not None:
+                remote_marks_map[cell_key] = mark
+                remote_occupied.add(cell_key)
+            elif cell_key not in remote_marks_map:
+                remote_marks_map[cell_key] = mark
+
+        local_occupied = set()
+        for lesson_id, student_id, raw_value in Grade.objects.filter(
+            lesson__journal=journal
+        ).values_list('lesson_id', 'student_id', 'value'):
+            if raw_value and str(raw_value).strip():
+                local_occupied.add((lesson_id, student_id))
+        for lesson_id, student_id, status in Attendance.objects.filter(
+            lesson__journal=journal
+        ).exclude(status=Attendance.Status.PRESENT).values_list('lesson_id', 'student_id', 'status'):
+            if status:
+                local_occupied.add((lesson_id, student_id))
+
+        lessons_qs = journal.lessons.exclude(lesson_type__in=SUMMARY_TYPES).exclude(nz_schedule_id='')
+        if journal.academic_year_id:
+            lessons_qs = lessons_qs.filter(
+                date__gte=journal.academic_year.start_date,
+                date__lte=journal.academic_year.end_date,
+            )
+        candidate_lessons = [
+            lesson for lesson in lessons_qs.select_related('semester').order_by('date', 'lesson_number', 'pk')
+            if str(lesson.nz_schedule_id) in remote_lesson_ids
+        ]
+        return {
+            'remote_student_ids': remote_student_ids,
+            'remote_lesson_ids': remote_lesson_ids,
+            'remote_marks_map': remote_marks_map,
+            'remote_occupied': remote_occupied,
+            'local_occupied': local_occupied,
+            'candidate_lessons': candidate_lessons,
+        }
+
+    @staticmethod
+    def _find_nearest_free_lesson(source_lesson, student, candidate_lessons, remote_occupied, local_occupied):
+        student_nz_id = str(student.nz_student_id)
+        eligible = []
+        for candidate in candidate_lessons:
+            if candidate.pk == source_lesson.pk:
+                continue
+            if source_lesson.semester_id is not None:
+                if candidate.semester_id != source_lesson.semester_id:
+                    continue
+            elif candidate.semester_id is not None and not (
+                candidate.semester.start_date <= source_lesson.date <= candidate.semester.end_date
+            ):
+                continue
+            if (student_nz_id, str(candidate.nz_schedule_id)) in remote_occupied:
+                continue
+            if (candidate.pk, student.pk) in local_occupied:
+                continue
+            eligible.append(candidate)
+        if not eligible:
+            return None
+        eligible.sort(key=lambda l: (
+            abs((l.date - source_lesson.date).days),
+            0 if l.date >= source_lesson.date else 1,
+            l.date,
+            l.lesson_number,
+            l.pk,
+        ))
+        return eligible[0]
+
+    def _sync_relocated_grade_local(self, grade, attendance, source_lesson, target_lesson, remote_source_mark, user):
+        with transaction.atomic():
+            target_grade = Grade.objects.select_for_update().filter(
+                lesson=target_lesson, student=grade.student
+            ).first()
+            if target_grade:
+                target_grade.value = grade.value
+                target_grade.comment = grade.comment
+                target_grade.import_record = grade.import_record
+                target_grade.is_approved = True
+                target_grade.is_ignored_for_nz = False
+                target_grade.is_synced_to_nz = True
+                target_grade.nz_last_synced_value = grade.value
+                target_grade.created_by = user or grade.created_by
+                target_grade.save()
+            else:
+                Grade.objects.create(
+                    lesson=target_lesson,
+                    student=grade.student,
+                    value=grade.value,
+                    comment=grade.comment,
+                    import_record=grade.import_record,
+                    is_approved=True,
+                    is_ignored_for_nz=False,
+                    is_synced_to_nz=True,
+                    nz_last_synced_value=grade.value,
+                    created_by=user or grade.created_by,
+                )
+            Attendance.objects.filter(lesson=target_lesson, student=grade.student).update(
+                status=Attendance.Status.PRESENT,
+                is_synced_to_nz=True,
+                nz_last_synced_status=Attendance.Status.PRESENT,
+            )
+
+            source_grade = Grade.objects.select_for_update().filter(
+                pk=grade.pk, updated_at=grade.updated_at
+            ).first()
+            if source_grade:
+                rem_kind, rem_att_status, rem_val = self._decode_remote_mark(remote_source_mark)
+                if rem_kind == 'attendance' and rem_att_status:
+                    source_grade.value = ''
+                    source_grade.comment = ''
+                    source_grade.import_record = None
+                    source_grade.is_synced_to_nz = True
+                    source_grade.nz_last_synced_value = ''
+                    source_grade.save()
+                    att_obj, created = Attendance.objects.get_or_create(
+                        lesson=source_lesson,
+                        student=grade.student,
+                        defaults={
+                            'status': rem_att_status,
+                            'is_ignored_for_nz': False,
+                            'is_synced_to_nz': True,
+                            'nz_last_synced_status': rem_att_status,
+                        },
+                    )
+                    if not created:
+                        att_obj.status = rem_att_status
+                        att_obj.is_ignored_for_nz = False
+                        att_obj.is_synced_to_nz = True
+                        att_obj.nz_last_synced_status = rem_att_status
+                        att_obj.save()
+                elif rem_kind == 'grade' and rem_val:
+                    source_grade.value = rem_val
+                    source_grade.comment = ''
+                    source_grade.import_record = None
+                    source_grade.is_synced_to_nz = True
+                    source_grade.nz_last_synced_value = rem_val
+                    source_grade.save()
+                    if attendance:
+                        Attendance.objects.filter(pk=attendance.pk, updated_at=attendance.updated_at).update(
+                            status=Attendance.Status.PRESENT,
+                            nz_last_synced_status=Attendance.Status.PRESENT,
+                            is_synced_to_nz=True,
+                        )
+
+    def _mark_saved(self, response, journal, active, mark_id, value, target_lesson=None):
         if self._response_saved(response, expected_mark=mark_id, expected_value=value):
             return True
         # Some update responses do not contain the same acknowledgement as a
@@ -1710,19 +1900,18 @@ class NZService:
         if response.status_code != 200 or '/login' in str(response.url) or self._save_error(response):
             return False
         data = self.fetch_journal_data(journal.nz_journal_id, journal.nz_subgroup_id)
-        student_id, schedule_id = str(active.student.nz_student_id), str(active.lesson.nz_schedule_id)
+        lesson = target_lesson or active.lesson
+        student_id, schedule_id = str(active.student.nz_student_id), str(lesson.nz_schedule_id)
         if not any(str(s['nz_student_id']) == student_id for s in data['students']):
             return False
         if not any(str(l['nz_schedule_id']) == schedule_id for l in data['lessons']):
             return False
         marks = [m for m in data['marks'] if str(m['nz_student_id']) == student_id
                  and str(m['nz_schedule_id']) == schedule_id]
-        aliases = {'Н/З': 'НЕЗАР'}
-        expected = aliases.get(value, value)
+        expected = self._normalize_mark_value(value)
         if not marks:
             return expected == ''
-        return len(marks) == 1 and aliases.get(str(marks[0]['value']).strip().upper(),
-                                              str(marks[0]['value']).strip().upper()) == expected
+        return len(marks) == 1 and self._normalize_mark_value(marks[0]['value']) == expected
 
     def pending_changes_fingerprint(self, journal):
         lessons = list(journal.lessons.filter(is_synced_to_nz=False, is_ignored_for_nz=False).order_by('pk').values())
@@ -1763,11 +1952,19 @@ class NZService:
             cells.append((grade, attendance, active, value))
         return cells
 
-    def push_journal_changes(self, journal: Journal, user=None, dry_run: bool = False) -> NZSyncLog:
+    def push_journal_changes(
+        self,
+        journal: Journal,
+        user=None,
+        dry_run: bool = False,
+        use_nearest_free_cell: bool = False,
+    ) -> NZSyncLog:
         """
         Вивантажити ТІЛЬКИ ЗМІНЕНІ записи конкретного журналу на nz.ua:
         - Rate limiting: затримка 0.4с між запитами.
         - Dry Run: режим попереднього тестування без фізичної відправки.
+        - use_nearest_free_cell: за зайнятості клітинки на nz.ua ставити оцінку
+          в найближчу вільну клітинку цього учня в тому самому семестрі.
         - Зберігає детальний NZSyncLog зі звітом.
         """
         if not journal.nz_journal_id:
@@ -1791,6 +1988,19 @@ class NZService:
             lesson._sync_due_lesson = self._due_lesson(lesson)
         cells = self._pending_cells(journal)
         total_items = len(cells) + len(unsynced_lessons)
+        has_relocatable_grade = any(
+            not (attendance and attendance.get_symbol_ukr())
+            and grade is not None
+            and grade.value.strip()
+            and grade.value.strip().upper() in self.MARK_MAP_TO_NZ
+            and grade.lesson.lesson_type not in SUMMARY_TYPES
+            and grade.student.nz_student_id
+            and grade.lesson.nz_schedule_id
+            for grade, attendance, _, _ in cells
+        )
+        nearest_ctx = None
+        if use_nearest_free_cell and not dry_run and has_relocatable_grade:
+            nearest_ctx = self._prepare_nearest_free_context(journal)
         if not dry_run and total_items and not self.csrf_token:
             resp = self.session.get(f"{self.BASE_URL}/journal/index?journal={journal.nz_journal_id}", timeout=15)
             if resp.status_code != 200 or '/login' in str(resp.url) or 'LoginForm' in resp.text:
@@ -1800,6 +2010,7 @@ class NZService:
         report_details = []
         success_count = 0
         error_count = 0
+        relocated_count = 0
 
         # 1. Синхронізація тем уроків
         for l in unsynced_lessons:
@@ -1891,12 +2102,67 @@ class NZService:
                 continue
             if dry_run:
                 success_count += 1
-                report_details.append({'type': kind, 'item': description, 'status': 'dry_run_success', 'message': '[Тестовий режим] Один запис клітинки.'})
+                dry_msg = '[Тестовий режим] Один запис клітинки.'
+                if (use_nearest_free_cell and kind == 'grade' and value
+                        and active.lesson.lesson_type not in SUMMARY_TYPES):
+                    dry_msg = (
+                        '[Тестовий режим] Один запис клітинки '
+                        '(якщо на nz.ua зайнято, буде обрано найближчу вільну клітинку в цьому семестрі).'
+                    )
+                report_details.append({'type': kind, 'item': description, 'status': 'dry_run_success', 'message': dry_msg})
                 continue
+            target_lesson = active.lesson
+            relocated_from_val = ''
+            remote_source_mark = None
+            can_relocate = (
+                nearest_ctx is not None
+                and kind == 'grade'
+                and bool(value)
+                and grade is not None
+                and active.lesson.lesson_type not in SUMMARY_TYPES
+            )
+            if can_relocate:
+                student_nz_id = str(active.student.nz_student_id)
+                source_sch_id = str(active.lesson.nz_schedule_id)
+                if student_nz_id not in nearest_ctx['remote_student_ids'] or source_sch_id not in nearest_ctx['remote_lesson_ids']:
+                    error_count += 1
+                    report_details.append({
+                        'type': kind,
+                        'item': description,
+                        'status': 'error',
+                        'error': 'Учня або урок не знайдено на nz.ua під час перевірки зайнятості клітинки. Запис залишено локально.',
+                    })
+                    continue
+                source_key = (student_nz_id, source_sch_id)
+                if source_key in nearest_ctx['remote_occupied']:
+                    remote_source_mark = nearest_ctx['remote_marks_map'].get(source_key)
+                    _, _, rem_val = self._decode_remote_mark(remote_source_mark)
+                    if self._normalize_mark_value(rem_val) != self._normalize_mark_value(value):
+                        free_lesson = self._find_nearest_free_lesson(
+                            active.lesson,
+                            active.student,
+                            nearest_ctx['candidate_lessons'],
+                            nearest_ctx['remote_occupied'],
+                            nearest_ctx['local_occupied'],
+                        )
+                        if not free_lesson:
+                            error_count += 1
+                            report_details.append({
+                                'type': kind,
+                                'item': description,
+                                'status': 'error',
+                                'error': (
+                                    f'Клітинка на nz.ua вже зайнята («{rem_val}»), а вільної найближчої '
+                                    'клітинки в цьому семестрі не знайдено. Запис залишено локально.'
+                                ),
+                            })
+                            continue
+                        target_lesson = free_lesson
+                        relocated_from_val = rem_val
             try:
                 time.sleep(self.REQUEST_DELAY_SECONDS)
                 payload = {
-                    '_csrf': self.csrf_token, 'schedule': active.lesson.nz_schedule_id,
+                    '_csrf': self.csrf_token, 'schedule': target_lesson.nz_schedule_id,
                     'student': active.student.nz_student_id, 'mark': mark_id,
                     # Existing NZ schedule IDs identify the column. Its saved
                     # client posts an empty lessonDate for these columns.
@@ -1904,20 +2170,54 @@ class NZService:
                 }
                 resp = self.session.post(f"{self.BASE_URL}/journal/set-mark", data=payload,
                     headers={'X-CSRF-Token': self.csrf_token, 'X-Requested-With': 'XMLHttpRequest'}, timeout=15)
-                if not self._mark_saved(resp, journal, active, mark_id, value):
+                if not self._mark_saved(resp, journal, active, mark_id, value, target_lesson=target_lesson):
                     reason = self._save_error(resp) or f'Не підтверджено значення онлайн-клітинки (HTTP {resp.status_code}).'
                     raise NZServiceError(f'{reason} Запис залишено локально для повторної перевірки.')
-                with transaction.atomic():
-                    # Only the exact sent snapshot becomes synced. Concurrent local edits survive.
-                    if grade:
-                        Grade.objects.filter(pk=grade.pk).update(nz_last_synced_value='' if symbol else grade.value)
-                        Grade.objects.filter(pk=grade.pk, updated_at=grade.updated_at).update(is_synced_to_nz=True)
-                    if attendance:
-                        status = attendance.status if symbol else Attendance.Status.PRESENT
-                        Attendance.objects.filter(pk=attendance.pk).update(nz_last_synced_status=status)
-                        Attendance.objects.filter(pk=attendance.pk, updated_at=attendance.updated_at).update(is_synced_to_nz=True)
-                success_count += 1
-                report_details.append({'type': kind, 'item': description, 'status': 'success', 'message': 'nz.ua підтвердив збереження клітинки.'})
+                if relocated_from_val:
+                    self._sync_relocated_grade_local(
+                        grade, attendance, active.lesson, target_lesson, remote_source_mark, user
+                    )
+                    if nearest_ctx is not None:
+                        nearest_ctx['remote_occupied'].add((str(active.student.nz_student_id), str(target_lesson.nz_schedule_id)))
+                        nearest_ctx['local_occupied'].add((target_lesson.pk, active.student.pk))
+                    relocated_count += 1
+                    success_count += 1
+                    relocated_desc = (
+                        f"Клітинка {active.student.get_short_name_ukr()} "
+                        f"({active.lesson.date:%d.%m.%Y} зайнято «{relocated_from_val}» → {target_lesson.date:%d.%m.%Y}): «{value}»"
+                    )
+                    relocated_msg = (
+                        f"Клітинку {active.lesson.date:%d.%m.%Y} було зайнято («{relocated_from_val}»); "
+                        f"оцінку поставлено в найближчу вільну клітинку ({target_lesson.date:%d.%m.%Y})."
+                    )
+                    report_details.append({
+                        'type': kind,
+                        'item': relocated_desc,
+                        'status': 'success',
+                        'relocated': True,
+                        'original_date': active.lesson.date.strftime('%d.%m.%Y'),
+                        'target_date': target_lesson.date.strftime('%d.%m.%Y'),
+                        'message': relocated_msg,
+                    })
+                else:
+                    with transaction.atomic():
+                        # Only the exact sent snapshot becomes synced. Concurrent local edits survive.
+                        if grade:
+                            Grade.objects.filter(pk=grade.pk).update(nz_last_synced_value='' if symbol else grade.value)
+                            Grade.objects.filter(pk=grade.pk, updated_at=grade.updated_at).update(is_synced_to_nz=True)
+                        if attendance:
+                            status = attendance.status if symbol else Attendance.Status.PRESENT
+                            Attendance.objects.filter(pk=attendance.pk).update(nz_last_synced_status=status)
+                            Attendance.objects.filter(pk=attendance.pk, updated_at=attendance.updated_at).update(is_synced_to_nz=True)
+                    if nearest_ctx is not None:
+                        target_key = (str(active.student.nz_student_id), str(target_lesson.nz_schedule_id))
+                        if value:
+                            nearest_ctx['remote_occupied'].add(target_key)
+                            nearest_ctx['local_occupied'].add((target_lesson.pk, active.student.pk))
+                        else:
+                            nearest_ctx['remote_occupied'].discard(target_key)
+                    success_count += 1
+                    report_details.append({'type': kind, 'item': description, 'status': 'success', 'message': 'nz.ua підтвердив збереження клітинки.'})
             except Exception as exc:
                 error_count += 1
                 report_details.append({'type': kind, 'item': description, 'status': 'error', 'error': str(exc)})
@@ -1941,7 +2241,12 @@ class NZService:
             items_count=total_items,
             success_count=success_count,
             error_count=error_count,
-            details={'dry_run': dry_run, 'items': report_details},
+            details={
+                'dry_run': dry_run,
+                'use_nearest_free_cell': use_nearest_free_cell,
+                'relocated_count': relocated_count,
+                'items': report_details,
+            },
             error_message="Є помилки при записі окремих рядків" if error_count > 0 else ""
         )
 

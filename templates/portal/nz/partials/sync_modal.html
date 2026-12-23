@@ -202,16 +202,25 @@
 
         <!-- Опції синхронізації -->
         {% if preview.total_count > 0 and journal.nz_journal_id and account and account.is_active %}
-          <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 1rem; display: flex; align-items: center; justify-content: space-between;">
-            <div style="display: flex; align-items: center; gap: 0.75rem;">
-              <input type="hidden" id="nzSyncPreviewToken" value="{{ preview.preview_token }}">
-              <input type="checkbox" id="nzDryRunCheckbox" style="width: 18px; height: 18px; cursor: pointer;">
-              <label for="nzDryRunCheckbox" style="margin: 0; font-size: 0.9rem; font-weight: 500; cursor: pointer; color: #334155;">
-                <strong>Тестовий прогін</strong> &mdash; перевірити локальні прив’язки без запитів до nz.ua
-              </label>
+          <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 1rem; display: flex; flex-direction: column; gap: 0.75rem;">
+            <input type="hidden" id="nzSyncPreviewToken" value="{{ preview.preview_token }}">
+            <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; flex-wrap: wrap;">
+              <div style="display: flex; align-items: center; gap: 0.75rem;">
+                <input type="checkbox" id="nzDryRunCheckbox" style="width: 18px; height: 18px; cursor: pointer; flex-shrink: 0;">
+                <label for="nzDryRunCheckbox" style="margin: 0; font-size: 0.9rem; font-weight: 500; cursor: pointer; color: #334155;">
+                  <strong>Тестовий прогін</strong> &mdash; перевірити локальні прив’язки без запитів до nz.ua
+                </label>
+              </div>
+              <div style="font-size: 0.8rem; color: #64748b;">
+                Затримка між запитами: 0.4 сек.
+              </div>
             </div>
-            <div style="font-size: 0.8rem; color: #64748b;">
-              Затримка між запитами: 0.4 сек.
+            <div style="border-top: 1px dashed #cbd5e1; padding-top: 0.75rem; display: flex; align-items: flex-start; gap: 0.75rem;">
+              <input type="checkbox" id="nzNearestFreeCellCheckbox" name="use_nearest_free_cell" value="1" style="width: 18px; height: 18px; cursor: pointer; flex-shrink: 0; margin-top: 0.15rem;">
+              <label for="nzNearestFreeCellCheckbox" style="margin: 0; font-size: 0.9rem; font-weight: 500; cursor: pointer; color: #334155; line-height: 1.4;">
+                <strong>Ставити в найближчу вільну клітинку, якщо зайнято</strong> &mdash;
+                <span style="font-weight: 400; color: #475569;">якщо клітинка оцінки на nz.ua вже зайнята іншою оцінкою або відвідуванням, поставити оцінку в найближчу вільну клітинку цього учня в тому самому семестрі (підсумкові колонки та відвідування не переносяться).</span>
+              </label>
             </div>
           </div>
         {% endif %}

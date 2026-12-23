@@ -437,6 +437,7 @@ def nz_sync_execute_view(request, journal_id):
         return failed('Акаунт nz.ua не підключено або термін дії сесії вичерпано. Перейдіть до підключення nz.ua.')
 
     dry_run = request.POST.get('dry_run') in ['1', 'true', 'True', True]
+    use_nearest_free_cell = request.POST.get('use_nearest_free_cell') in ['1', 'true', 'True', True]
 
     service = NZService.from_account(account)
 
@@ -452,23 +453,31 @@ def nz_sync_execute_view(request, journal_id):
         sync_log = service.push_journal_changes(
             journal=journal,
             user=request.user,
-            dry_run=dry_run
+            dry_run=dry_run,
+            use_nearest_free_cell=use_nearest_free_cell,
         )
 
+        relocated_count = sync_log.details.get('relocated_count', 0)
+        relocated_note = (
+            f" Перенесено у найближчу вільну клітинку: {relocated_count}."
+            if relocated_count > 0 else ""
+        )
         return JsonResponse({
             'status': 'success',
             'log_id': sync_log.id,
             'history_url': reverse('portal:nz_sync_history', kwargs={'journal_id': journal.pk}) + '#log-' + str(sync_log.pk),
             'sync_status': sync_log.status,
             'dry_run': dry_run,
+            'use_nearest_free_cell': use_nearest_free_cell,
+            'relocated_count': relocated_count,
             'items_count': sync_log.items_count,
             'success_count': sync_log.success_count,
             'error_count': sync_log.error_count,
             'message': (
                 f"Синхронізацію успішно завершено! "
-                f"Оновлено записів: {sync_log.success_count} з {sync_log.items_count}."
+                f"Оновлено записів: {sync_log.success_count} з {sync_log.items_count}.{relocated_note}"
                 if sync_log.error_count == 0 else
-                f"Синхронізація завершена з зауваженнями: успішно {sync_log.success_count}, помилок {sync_log.error_count}."
+                f"Синхронізація завершена з зауваженнями: успішно {sync_log.success_count}, помилок {sync_log.error_count}.{relocated_note}"
             ),
             'details': sync_log.details.get('items', []),
         })

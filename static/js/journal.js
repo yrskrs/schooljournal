@@ -1213,6 +1213,7 @@ function pullNzJournalFromFile(journalId, input) {
 function submitNzSync(journalId) {
   const submitBtn = document.getElementById('nzSyncSubmitBtn');
   const dryRunCheckbox = document.getElementById('nzDryRunCheckbox');
+  const nearestFreeCheckbox = document.getElementById('nzNearestFreeCellCheckbox');
   const loadingIndicator = document.getElementById('nzSyncLoadingIndicator');
   const previewTableBox = document.getElementById('nzSyncPreviewTableBox');
   const resultContainer = document.getElementById('nzSyncResultContainer');
@@ -1220,6 +1221,7 @@ function submitNzSync(journalId) {
   const resultList = document.getElementById('nzSyncResultList');
 
   const isDryRun = dryRunCheckbox ? dryRunCheckbox.checked : false;
+  const useNearestFreeCell = nearestFreeCheckbox ? nearestFreeCheckbox.checked : false;
 
   if (submitBtn) {
     submitBtn.disabled = true;
@@ -1234,6 +1236,7 @@ function submitNzSync(journalId) {
 
   const formData = new FormData();
   formData.append('dry_run', isDryRun ? '1' : '0');
+  formData.append('use_nearest_free_cell', useNearestFreeCell ? '1' : '0');
   const previewToken = document.getElementById('nzSyncPreviewToken');
   formData.append('preview_token', previewToken ? previewToken.value : '');
 
@@ -1286,7 +1289,7 @@ function submitNzSync(journalId) {
           data.details.forEach(function (itm) {
             const isOk = (itm.status === 'success' || itm.status === 'dry_run_success');
             const sym = isOk ? '<span style="color: #16a34a; font-weight: bold;">&#10004;</span>' : '<span style="color: #dc2626; font-weight: bold;">&#10008;</span>';
-            listHtml += `<li style="margin-bottom: 0.25rem;">${sym} ${escapeJournalText(itm.item)} ${itm.error ? `<span style="color: #dc2626;">(${escapeJournalText(itm.error)})</span>` : ''}</li>`;
+            listHtml += `<li style="margin-bottom: 0.25rem;">${sym} ${escapeJournalText(itm.item)} ${itm.relocated && itm.message ? `<span style="color: #0284c7;">(${escapeJournalText(itm.message)})</span>` : ''}${itm.error ? `<span style="color: #dc2626;">(${escapeJournalText(itm.error)})</span>` : ''}</li>`;
           });
           listHtml += '</ul>';
           resultList.innerHTML = listHtml;
